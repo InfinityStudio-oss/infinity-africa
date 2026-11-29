@@ -70,8 +70,10 @@ from supabase import Client
 from app.config import get_settings
 from app.core.analytics import track
 from app.core.monitoring import capture_message
+from app.core.errors import ValidationAPIError
 from app.core.secret_box import decrypt_secret
 from app.core.time import utc_now_iso
+from app.core.url_safety import validate_outbound_url
 from app.services.crud import get_by_id, update_row
 from app.services.security_alerts import should_alert_once
 from app.services.webhooks import sign_outbound_payload
@@ -256,6 +258,44 @@ def deliver_event(client: Client, event: dict) -> bool:
             "webhook_events",
             event_id,
             {"status": "failed", "attempts": attempts, "last_attempted_at": utc_now_iso()},
+        )
+        return False
+
+    # Re-resolved here, not only when the merchant saved the URL.
+    # validate_outbound_url's own docstring says it is a save-time check
+    # and that DNS can change afterwards; this is the other half. A host
+    # that resolved to a public address at save time can be repointed at
+    # 169.254.169.254 or a private range later, and without this the
+    # worker would post to whatever it now resolves to and record the
+    # status code, which is a usable oracle for what exists inside the
+    # network.
+    #
+    # A race remains between resolving here and connecting below, and
+    # closing it properly means connecting to the validated address with
+    # the Host header preserved. This removes the easy version.
+    #
+    # Deliberately on the same attempts ladder as every other failure
+    # rather than failing outright: DNS can be briefly wrong for innocent
+    # reasons, so a legitimate merchant does not lose the event, while an
+    # attacker still gets at most _MAX_ATTEMPTS probes per event.
+    try:
+        validate_outbound_url(target_url, field="Webhook URL")
+    except ValidationAPIError:
+        logger.warning(
+            "webhook delivery withheld: target resolves to a non-public address event=%s attempt=%s",
+            event["id"],
+            attempts,
+        )
+        update_row(
+            client,
+            "webhook_events",
+            event_id,
+            {
+                "status": "failed" if attempts >= _MAX_ATTEMPTS else "retrying",
+                "attempts": attempts,
+                "last_attempted_at": utc_now_iso(),
+                # Nothing was sent, so there is no status code to record.
+            },
         )
         return False
 
