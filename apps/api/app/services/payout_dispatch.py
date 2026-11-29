@@ -482,6 +482,47 @@ async def sweep_payouts(client: Client, *, limit: int = 50) -> dict[str, int]:
         .execute()
     ).data or []
 
+    # Pausing a merchant has to stop money leaving, not just stop new
+    # payouts being authorised.
+    #
+    # `paused` was checked in authorise_payout and nowhere else, so a
+    # payout that had already reached `processing` - reserved, not yet
+    # sent - was still dispatched on the next sweep, within seconds. An
+    # operator pausing an account because they suspect fraud is doing it
+    # precisely to stop the next payment, and the reserved ones are the
+    # next payments.
+    #
+    # Held, not cancelled. The funds stay reserved and the row stays
+    # `processing`, so unpausing resumes it and nothing has to be
+    # re-authorised. Releasing the reserve here would be the dangerous
+    # reading of "pause", and release_parked_payout already exists for
+    # when someone really means it.
+    #
+    # Reconciliation below is deliberately NOT filtered: a paused
+    # merchant still needs payouts already with the provider to be
+    # resolved, or they are stuck in `needs_reconciliation` with the
+    # money neither returned nor accounted for.
+    if to_dispatch:
+        paused_rows = (
+            client.table("merchant_payout_settings")
+            .select("merchant_id")
+            .in_("merchant_id", sorted({p["merchant_id"] for p in to_dispatch}))
+            .eq("paused", True)
+            .execute()
+        ).data or []
+        paused = {row["merchant_id"] for row in paused_rows}
+        if paused:
+            for payout in to_dispatch:
+                if payout["merchant_id"] in paused:
+                    logger.info(
+                        "payout_dispatch_held merchant_paused id=%s merchant=%s",
+                        payout["id"],
+                        payout["merchant_id"],
+                    )
+            held = [p for p in to_dispatch if p["merchant_id"] in paused]
+            counts["held_merchant_paused"] = len(held)
+            to_dispatch = [p for p in to_dispatch if p["merchant_id"] not in paused]
+
     for payout in to_dispatch:
         outcome = await dispatch_payout(client, payout)
         counts[outcome] = counts.get(outcome, 0) + 1

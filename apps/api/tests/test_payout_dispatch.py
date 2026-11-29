@@ -501,3 +501,96 @@ def test_the_mock_provider_refuses_to_exist_outside_development(monkeypatch):
 
     get_settings.cache_clear()
     client_module.get_selcom_business_client.cache_clear()
+
+
+# --- pausing a merchant ------------------------------------------------------
+
+
+def _pause(fake_client, merchant_id, *, paused=True, reason="suspected fraud"):
+    """Settings rows are not part of `world`, so each test states its own."""
+    return fake_client.seed(
+        "merchant_payout_settings",
+        {
+            "merchant_id": str(merchant_id),
+            "paused": paused,
+            "paused_reason": reason if paused else None,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_paused_merchant_has_no_payout_dispatched(fake_client, world, provider):
+    """`paused` was checked when a payout was authorised and nowhere
+    else, so one already reserved went out on the next sweep anyway -
+    seconds after an operator pressed the control meant to stop exactly
+    that."""
+    merchant_id, _payout = world
+    _pause(fake_client, merchant_id)
+    provider.result = _result("successful")
+
+    counts = await sweep_payouts(fake_client)
+
+    assert provider.process_calls == [], "a paused merchant had money sent"
+    assert counts.get("held_merchant_paused") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_held_payout_keeps_its_reservation(fake_client, world, provider):
+    """Held, not cancelled: unpausing resumes it with nothing to
+    re-authorise, and the funds stay reserved meanwhile."""
+    merchant_id, payout = world
+    _pause(fake_client, merchant_id)
+    provider.result = _result("successful")
+
+    await sweep_payouts(fake_client)
+
+    assert _payout(fake_client, payout["id"])["status"] == "processing"
+
+
+@pytest.mark.asyncio
+async def test_unpausing_lets_the_same_payout_through(fake_client, world, provider):
+    """The hold is a hold, not a quiet drop."""
+    merchant_id, _payout = world
+    settings_row = _pause(fake_client, merchant_id)
+    provider.result = _result("successful", receipt="RCPT-RESUMED")
+
+    await sweep_payouts(fake_client)
+    assert provider.process_calls == []
+
+    settings_row["paused"] = False
+    counts = await sweep_payouts(fake_client)
+
+    assert provider.process_calls == ["PO-TEST-0001"]
+    assert counts.get("successful") == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unpaused_merchant_is_unaffected(fake_client, world, provider):
+    """A settings row that exists and says False must not be read as
+    'present, therefore paused'."""
+    merchant_id, _payout = world
+    _pause(fake_client, merchant_id, paused=False)
+    provider.result = _result("successful")
+
+    counts = await sweep_payouts(fake_client)
+
+    assert provider.process_calls == ["PO-TEST-0001"]
+    assert "held_merchant_paused" not in counts
+
+
+@pytest.mark.asyncio
+async def test_pausing_still_lets_reconciliation_finish(fake_client, world, provider):
+    """The other half of the requirement. A payout already with the
+    provider must still be resolved while the merchant is paused, or it
+    sits in needs_reconciliation with the money neither sent back nor
+    accounted for."""
+    merchant_id, payout = world
+    _pause(fake_client, merchant_id)
+    row = _payout(fake_client, payout["id"])
+    row["status"] = "needs_reconciliation"
+    row["next_check_at"] = "2020-01-01T00:00:00+00:00"
+    provider.result = _result("successful", receipt="RCPT-RECON")
+
+    counts = await sweep_payouts(fake_client)
+
+    assert any(k.startswith("reconciled_") for k in counts), counts
