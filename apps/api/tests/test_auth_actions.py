@@ -25,6 +25,20 @@ _GENERIC_MESSAGE = "If an account exists, we've sent password reset instructions
 def _configure_settings(monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", TEST_JWT_SECRET)
     monkeypatch.setenv("RESEND_API_KEY", "test-resend-key-do-not-use-in-production")
+    # _unverified_auth_user() returns None unless both of these are set,
+    # before it ever reaches the HTTP call the auth_lookup fixture
+    # patches - so without them the resend-verification tests assert on a
+    # send that was never attempted.
+    #
+    # They were missing, and the four tests passed anyway on a checkout
+    # that happened to have apps/api/.env on disk, because Settings reads
+    # env_file=".env" relative to the working directory. On a clean
+    # checkout - a fresh clone, a worktree, CI - the same tests failed.
+    # A unit test must not depend on production credentials being
+    # present, so these are stated here and are deliberately not real:
+    # the lookup is patched, and nothing reaches the network.
+    monkeypatch.setenv("SUPABASE_URL", "https://test-project.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key-do-not-use-in-production")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
