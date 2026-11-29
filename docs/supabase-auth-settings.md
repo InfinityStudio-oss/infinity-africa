@@ -128,3 +128,34 @@ These are already documented in `apps/web/.env.example` /
       not).
 - [ ] Merchant logs in → reaches the full portal; money-movement pages now
       load.
+
+## Auth → Emails → SMTP Settings (custom SMTP)
+
+Supabase sends auth email from its own shared sender unless custom SMTP
+is on. That sender shows as **"Supabase Auth"** and is rate-limited to a
+handful of messages an hour — fine for a demo, not for production.
+
+| Field | Value |
+| --- | --- |
+| Enable custom SMTP | **On** |
+| Sender email | `notification@infinitypay.me` |
+| Sender name | `InfinityPay` |
+| Host | `smtp.resend.com` |
+| Port | `465` |
+| Username | `resend` |
+| Password | the Resend API key (dashboard only — this repo is public) |
+
+The sender matches `EMAIL_FROM`, so Supabase-sent and backend-sent mail
+share one identity and the domain's existing SPF/DKIM.
+
+**This is a safety net, not a live path.** Today Supabase sends no auth
+email at all for InfinityPay: merchants are created with
+`auth.admin.create_user(email_confirm=False)`, and verification, password
+reset and staff invites all use `generate_link` — which returns a link
+*without* sending — so the backend wraps each one in its own Resend
+template. Custom SMTP matters the moment someone adds a client-side
+`signUp`/`resetPasswordForEmail`, or an email-change flow, because
+Supabase would then send instead of us.
+
+Branded templates for all five Supabase auth emails live in
+`supabase/email-templates/`, with the paste procedure in its README.
