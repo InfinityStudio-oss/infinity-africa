@@ -1,0 +1,44 @@
+-- Three RLS policies let the anonymous key read every payable invoice and
+-- every active payment link on the platform, with the customer's name,
+-- email and phone, across all merchants.
+--
+-- Measured against the live project before writing this: of 52 tables
+-- reachable through PostgREST, exactly three returned rows to the public
+-- anon key - invoice_items (8), invoices (6), payment_links (77). Every
+-- other table correctly returned nothing.
+--
+-- The policies were written for a checkout page that reads its own link:
+--
+--   "anyone can view a valid payment link"
+--     using (status = 'ACTIVE' and (expires_at is null or expires_at > now()))
+--   "anyone can view a payable invoice"
+--     using (status in ('SENT', 'PARTIALLY_PAID', 'OVERDUE'))
+--   "anyone can view items of a payable invoice"
+--
+-- None of them ties a row to a secret the caller must already hold. The
+-- predicate is a status, and the caller chooses the filter, so dropping
+-- the filter returns every row with that status. `select=*` on
+-- payment_links hands over all 77 rows at once.
+--
+-- That also defeats the payment link's own protection. public_slug is
+-- secrets.token_urlsafe(16) - 128 bits, not guessable - but it is one of
+-- the columns being handed out, so the capability URL can simply be read
+-- from the list rather than guessed.
+--
+-- Dropping them costs nothing, because nothing uses them. The checkout
+-- endpoints (/public/payment-links/{slug}, /public/pay-by-link/{slug})
+-- run on get_supabase_admin(), the service role, which bypasses RLS
+-- entirely and filters by slug on the server. The browser's supabase-js
+-- client only ever reads merchant_users and platform_admins; it never
+-- touches these three tables. Both were checked before this was written.
+--
+-- Merchant and super-admin access is untouched: the "merchant admins and
+-- staff can manage their invoices" and "super admins can view all ..."
+-- policies on these tables are left exactly as they are.
+--
+-- Rollback: recreate the three policies from
+-- 20260814100003_rls_policies.sql. Doing so restores the exposure.
+
+drop policy if exists "anyone can view a valid payment link" on public.payment_links;
+drop policy if exists "anyone can view a payable invoice" on public.invoices;
+drop policy if exists "anyone can view items of a payable invoice" on public.invoice_items;
