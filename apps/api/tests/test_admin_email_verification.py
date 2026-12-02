@@ -204,6 +204,41 @@ def test_confirming_twice_is_not_an_error_and_does_not_re_audit(fake_client):
     assert len(_audits(fake_client, "merchant.email_confirmed_by_admin")) == 1
 
 
+def test_the_response_says_whether_this_call_changed_anything(fake_client):
+    """`can_sign_in` cannot answer "did I just fix it?".
+
+    It reads True for an account confirmed a second ago and for one
+    confirmed a month ago, so the screen had no way to tell an override
+    from a no-op and reported both as "Email marked verified. They can
+    sign in now." A Super Admin pressed it on an account verified a week
+    earlier, believed verification was the problem, and went looking
+    there - while the merchant was locked out by a forgotten password.
+    """
+    headers = _admin(fake_client)
+    merchant_id, _ = _stranded(fake_client)
+
+    first = client.post(f"/v1/admin/merchants/{merchant_id}/confirm-email", headers=headers)
+    second = client.post(f"/v1/admin/merchants/{merchant_id}/confirm-email", headers=headers)
+
+    assert first.json()["data"]["already_confirmed"] is False
+    assert second.json()["data"]["already_confirmed"] is True
+
+
+def test_reading_the_state_claims_no_verdict(fake_client):
+    # The read-only routes decided nothing, so they must not report
+    # having decided something. None, not False - False would read as
+    # "this call confirmed it", which is the confusion being fixed.
+    headers = _admin(fake_client)
+    merchant_id, _ = _stranded(fake_client)
+
+    response = client.get(
+        f"/v1/admin/merchants/{merchant_id}/email-verification", headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["already_confirmed"] is None
+
+
 def test_confirming_records_the_address_IN_FULL(fake_client):
     """The deliberate exception to masking.
 

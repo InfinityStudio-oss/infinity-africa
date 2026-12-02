@@ -334,6 +334,17 @@ class AdminEmailVerificationState(BaseModel):
     email_confirmed_at: datetime | None = None
     last_sign_in_at: datetime | None = None
     can_sign_in: bool
+    # Whether THIS call changed anything, which `can_sign_in` cannot
+    # say: it reads True both for an account just confirmed and for one
+    # confirmed weeks ago. Only the confirm-email route sets it; the
+    # read-only routes leave it None because they decided nothing.
+    #
+    # It exists because the screen reported a fix that never happened.
+    # A Super Admin pressed Confirm on an account verified a week
+    # earlier, was told "Email marked verified. They can sign in now.",
+    # and went looking at verification for a merchant whose real
+    # problem was a forgotten password.
+    already_confirmed: bool | None = None
 
 
 class AdminTransactionResponse(BaseModel):

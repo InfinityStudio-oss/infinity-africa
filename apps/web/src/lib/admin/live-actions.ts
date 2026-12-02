@@ -158,9 +158,39 @@ export async function confirmMerchantEmailAction(
   merchantId: string,
 ): Promise<MerchantActionState> {
   return runMerchantAction(async () => {
-    await confirmMerchantEmail(merchantId);
+    const state = await confirmMerchantEmail(merchantId);
+    if (state.already_confirmed) {
+      // Pressing this on a working account is not an error, but saying
+      // "they can sign in now" is a lie about what just happened and
+      // points the operator at the wrong thing. Verification is not
+      // what is keeping this merchant out.
+      return `Already verified${confirmedOn(state.email_confirmed_at)} — nothing changed. If they still can't sign in it's the password, not the email: send them a reset.`;
+    }
     return "Email marked verified. They can sign in now.";
   });
+}
+
+/** " on 26 Nov 2026", or "" when the timestamp is unusable. The date is
+ * the part that resolves it: an address confirmed weeks ago is a
+ * different situation from one confirmed a minute ago, and the operator
+ * cannot tell them apart from the button alone.
+ *
+ * The time zone is stated, not inherited. This runs as a Server Action,
+ * so an unqualified toLocaleDateString formats in the *server's* zone -
+ * UTC on Railway - and would show a Tanzanian operator the wrong day
+ * for anything confirmed between 21:00 and midnight UTC. That three
+ * hour gap has produced a real bug on this platform three times; dates
+ * shown to a person here are Tanzanian days. */
+function confirmedOn(timestamp: string | null): string {
+  if (!timestamp) return "";
+  const at = new Date(timestamp);
+  if (Number.isNaN(at.getTime())) return "";
+  return ` on ${at.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Africa/Dar_es_Salaam",
+  })}`;
 }
 
 // --- Super Admin SMS ---------------------------------------------------

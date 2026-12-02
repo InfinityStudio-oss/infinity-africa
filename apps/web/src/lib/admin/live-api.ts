@@ -584,12 +584,31 @@ export async function resendMerchantVerification(merchantId: string): Promise<vo
   await apiWrite(`/v1/admin/merchants/${merchantId}/resend-verification`, "POST");
 }
 
+export interface MerchantEmailVerificationState {
+  email: string | null;
+  email_confirmed_at: string | null;
+  last_sign_in_at: string | null;
+  can_sign_in: boolean;
+  /** Whether the address was ALREADY verified, so this call changed
+   * nothing. `can_sign_in` cannot answer that - it is true either way. */
+  already_confirmed: boolean | null;
+}
+
 /** Mark the login email verified without the merchant clicking a link.
  * An override of a security control, for an account stranded despite a
  * correct address. A WRONG address wants correctMerchantContactEmail
- * instead, which leaves the new one unverified. */
-export async function confirmMerchantEmail(merchantId: string): Promise<void> {
-  await apiWrite(`/v1/admin/merchants/${merchantId}/confirm-email`, "POST");
+ * instead, which leaves the new one unverified.
+ *
+ * Returns the state so the caller can tell a real override from a
+ * no-op. Confirming an already-verified account is not an error, but
+ * reporting it as a fix sends the operator after the wrong problem. */
+export async function confirmMerchantEmail(
+  merchantId: string,
+): Promise<MerchantEmailVerificationState> {
+  return apiWrite<MerchantEmailVerificationState>(
+    `/v1/admin/merchants/${merchantId}/confirm-email`,
+    "POST",
+  );
 }
 
 export async function suspendMerchantApiAccess(merchantId: string): Promise<void> {

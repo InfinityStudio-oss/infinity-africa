@@ -536,7 +536,12 @@ def confirm_admin_merchant_email(
                 "note": "verification bypassed by Super Admin",
             },
         )
-    return APIResponse(data=AdminEmailVerificationState(**verification_state(client, merchant_id)))
+    return APIResponse(
+        data=AdminEmailVerificationState(
+            **verification_state(client, merchant_id),
+            already_confirmed=result["already_confirmed"],
+        )
+    )
 
 
 @router.get("/merchants/{merchant_id}/api-keys", response_model=APIResponse[list[ApiKeyResponse]])
