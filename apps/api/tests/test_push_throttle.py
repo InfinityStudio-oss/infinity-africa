@@ -128,3 +128,27 @@ def test_the_phone_number_never_becomes_a_readable_bucket_name():
 
     assert any("collection_push_per_customer" in k for k in _limiter._hits)
     assert not any(phone in k for k in _limiter._hits)
+
+
+def test_the_shipped_default_is_eight_prompts_in_ten_minutes(monkeypatch):
+    """Pins the number itself, which every other test here overrides.
+
+    The tests above set COLLECTION_PUSH_PER_CUSTOMER_LIMIT themselves, so
+    they prove the mechanism at a fixed value and would keep passing if
+    the shipped default were changed to anything at all - including 0,
+    which disables the throttle entirely. This is the one that notices.
+
+    8 in 10 minutes, raised from 5 on 2026-12-02 by the owner: the
+    throttle was rejecting 214 pushes a day across 12 merchants, and
+    those were customers retrying rather than partners bursting. See
+    app/config/settings.py for the evidence and for what would justify
+    moving it again.
+    """
+    monkeypatch.delenv("COLLECTION_PUSH_PER_CUSTOMER_LIMIT", raising=False)
+    monkeypatch.delenv("COLLECTION_PUSH_PER_CUSTOMER_WINDOW_SECONDS", raising=False)
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.collection_push_per_customer_limit == 8
+    assert settings.collection_push_per_customer_window_seconds == 600

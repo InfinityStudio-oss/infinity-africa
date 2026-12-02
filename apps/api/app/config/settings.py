@@ -179,13 +179,31 @@ class Settings(BaseSettings):
     # How many payment prompts one customer may be sent by one merchant
     # inside the window (app/core/push_throttle.py).
     #
-    # 5 in 10 minutes, which is generous on purpose: a customer whose
-    # first prompt fails and who tries again immediately is an ordinary
-    # customer, not a loop, and blocking them would cost a real sale. It
-    # is set to stop the pathological case - one number on MAXTON'S WIFI
-    # was sent 52 prompts in two hours on 2026-10-12, none completed -
-    # not to police normal retrying. 0 disables it.
-    collection_push_per_customer_limit: int = 5
+    # Generous on purpose: a customer whose first prompt fails and who
+    # tries again immediately is an ordinary customer, not a loop, and
+    # blocking them would cost a real sale. It is set to stop the
+    # pathological case - one number on MAXTON'S WIFI was sent 52 prompts
+    # in two hours on 2026-10-12, none completed - not to police normal
+    # retrying. 0 disables it.
+    #
+    # **Raised 5 -> 8 on 2026-12-02, by the owner, on this evidence:**
+    # this throttle, and not the per-key creation limit, accounts for
+    # every one of the day's 214 rejections, spread over 12 merchants
+    # (GOOD NET 76, Kasi zaidi 46, ABDUL INTERNET and BennyWiFi 20 each).
+    # The per-key limit was the first suspect and was wrong: GOOD NET's
+    # busiest 60s window held 6 accepted pushes against a cap of 30, and
+    # none of their 76 rejections is explainable by it. So the customers
+    # being stopped here are individuals retrying, not partners bursting.
+    #
+    # Provider capacity allows the extra prompts: platform-wide peak is
+    # 23 pushes/minute against the 60/minute selcom_outbound budget.
+    #
+    # What this does NOT claim is that prompts 6-8 will convert. If a
+    # wallet is empty the 6th fails for the reason the 2nd did, and the
+    # MAXTON'S case converted at zero. Treat the raise as a measurement:
+    # compare the success rate of the 6th-8th prompt against the 1st-5th
+    # before raising it again, and put it back to 5 if they are dead.
+    collection_push_per_customer_limit: int = 8
     collection_push_per_customer_window_seconds: int = 600
 
     # --- Cache (app/core/cache.py) ------------------------------------
