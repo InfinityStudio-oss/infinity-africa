@@ -59,6 +59,8 @@ export default function TransactionStatusApiPage() {
     "net_amount": "24625.00",
     "currency": "TZS",
     "status": "successful",
+    "failure_reason_code": null,
+    "failure_reason": null,
     "created_at": "2026-08-14T09:00:12Z"
   }
 }`}</CodeBlock>
@@ -93,12 +95,59 @@ export default function TransactionStatusApiPage() {
         </div>
       </section>
 
+      <section className="mb-12">
+        <h2 className="text-xl font-semibold text-on-surface mb-3">Why a payment failed</h2>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          A failed payment carries two extra fields.{" "}
+          <code className="font-mono text-xs">failure_reason_code</code> is a fixed value you can switch on;{" "}
+          <code className="font-mono text-xs">failure_reason</code> is a sentence you can show a person. Both are{" "}
+          <code className="font-mono text-xs">null</code> for anything that has not failed.
+        </p>
+        <CodeBlock language="json">{`{
+  "success": true,
+  "data": {
+    "reference": "TXN-4821AB",
+    "status": "failed",
+    "failure_reason_code": "insufficient_balance",
+    "failure_reason": "The customer does not have enough balance.",
+    "gross_amount": "1000.00",
+    "fee_amount": "0",
+    "net_amount": "0"
+  }
+}`}</CodeBlock>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          <code className="font-mono text-xs">insufficient_balance</code> is by far the most common — the customer
+          was sent the prompt and their mobile money wallet did not have the money. Ask them to top up and try
+          again; nothing is wrong with your integration.{" "}
+          <code className="font-mono text-xs">expired</code> is the next most common and means the prompt was
+          delivered and never approved. The full list is on the{" "}
+          <a href="/developers/errors" className="text-primary font-semibold hover:underline">
+            Errors
+          </a>{" "}
+          page.
+        </p>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          A payment that failed before it reached a provider has no transaction of its own, so the answer is built
+          from the collection and returns{" "}
+          <code className="font-mono text-xs">&quot;derived_from_collection&quot;: true</code>. Everything above
+          reads the same; only <code className="font-mono text-xs">id</code> differs, carrying the collection&apos;s
+          id rather than a transaction&apos;s. These used to return 404.
+        </p>
+      </section>
+
       <section>
         <h2 className="text-xl font-semibold text-on-surface mb-3">404 — reference not found</h2>
         <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
           Returned for an unknown reference, or one belonging to a different account than your API key — the two
           cases are indistinguishable by design, so a key can never be used to probe for another account&apos;s
           transaction references.
+        </p>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          A payment that failed is <strong className="text-on-surface">not</strong> a 404. If you are getting one
+          for a reference you just sent to{" "}
+          <code className="font-mono text-xs">/v1/collections/wallet-push</code>, check that you are polling the
+          same string you sent — both your reference and ours are shaped{" "}
+          <code className="font-mono text-xs">TXN-...</code>, and either works here.
         </p>
         <Callout title="Prefer webhooks for real-time updates">
           Polling this endpoint works, but{" "}

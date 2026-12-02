@@ -178,19 +178,146 @@ def test_an_unauthenticated_caller_gets_nothing(fake_client):
     assert client.get(URL.format("TXN-OPEN-1")).status_code in (401, 403)
 
 
-def test_a_collection_with_no_transaction_is_a_404_not_a_crash(fake_client):
-    """A payment that never reached a transaction - the shape left behind
-    by the duplicate-reference bug - must answer cleanly."""
+def test_a_collection_with_no_transaction_answers_from_the_collection(fake_client):
+    """A payment that never reached a transaction row.
+
+    This used to be a 404, which was the honest answer while the
+    collection was all we could see - and the wrong one. It is a payment
+    the partner started and whose outcome we hold; "not found" tells them
+    we have never heard of it. Measured 2026-12-02: 1,728 of these in a
+    week across 14 merchants, every one of them a push Selcom declined
+    outright, which skips create_processing_transaction because there are
+    no ledger entries to post.
+    """
     merchant, headers = _merchant_with_key(fake_client)
-    fake_client.seed(
+    collection = fake_client.seed(
         "collections",
         {
             "merchant_id": merchant["id"],
             "merchant_reference": "TXN-ORPHAN-1",
+            "method": "STK_PUSH",
             "status": "processing",
             "amount": "500.00",
             "currency": "TZS",
         },
     )
 
-    assert client.get(URL.format("TXN-ORPHAN-1"), headers=headers).status_code == 404
+    response = client.get(URL.format("TXN-ORPHAN-1"), headers=headers)
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["status"] == "processing"
+    assert data["reference"] == "TXN-ORPHAN-1"
+    # Says what it is, so nothing has to infer it, and the id is the
+    # collection's - the one stable identifier this payment has.
+    assert data["derived_from_collection"] is True
+    assert data["id"] == collection["id"]
+    assert data["collection_id"] == collection["id"]
+
+
+def test_a_derived_answer_charges_nothing(fake_client):
+    """A payment that failed was charged nothing and credited nothing, so
+    0 is the true answer rather than the fee that would have applied."""
+    merchant, headers = _merchant_with_key(fake_client)
+    fake_client.seed(
+        "collections",
+        {
+            "merchant_id": merchant["id"],
+            "merchant_reference": "TXN-ORPHAN-2",
+            "method": "STK_PUSH",
+            "status": "failed",
+            "amount": "1000.00",
+            "currency": "TZS",
+            "failure_reason_code": "provider_declined",
+            "provider_resultcode": "9009",
+        },
+    )
+
+    data = client.get(URL.format("TXN-ORPHAN-2"), headers=headers).json()["data"]
+
+    assert str(data["gross_amount"]) in ("1000.00", "1000.0")
+    assert float(data["fee_amount"]) == 0
+    assert float(data["net_amount"]) == 0
+    # Nothing was posted to the wallet, and a null balance is how this
+    # table says that everywhere else.
+    assert data["balance_before"] is None
+    assert data["balance_after"] is None
+
+
+# --- why it failed, not just that it did -------------------------------
+
+
+def test_a_declined_payment_says_the_customer_had_no_balance(fake_client):
+    """The whole point of the change, and the question a real merchant
+    asked on 2026-12-02: 17 of his payments had failed and the API would
+    only 404. Selcom's resultcode 9009 had said all along that the
+    customer's wallet was empty."""
+    merchant, headers = _merchant_with_key(fake_client)
+    fake_client.seed(
+        "collections",
+        {
+            "merchant_id": merchant["id"],
+            "merchant_reference": "TXN-1796210524-4562",
+            "method": "STK_PUSH",
+            "status": "failed",
+            "amount": "1000.00",
+            "currency": "TZS",
+            # Exactly what production holds for one of his 17.
+            "failure_reason_code": "provider_declined",
+            "provider_resultcode": "9009",
+        },
+    )
+
+    data = client.get(URL.format("TXN-1796210524-4562"), headers=headers).json()["data"]
+
+    assert data["status"] == "failed"
+    assert data["failure_reason_code"] == "insufficient_balance"
+    assert "balance" in data["failure_reason"].lower()
+
+
+def test_a_failed_transaction_row_also_carries_the_reason(fake_client):
+    """The other half. A push that reached `processing` and failed later
+    DOES have a transaction row, so it never 404ed - and still answered
+    only "failed", with the reason sitting unread on the collection."""
+    merchant, headers = _merchant_with_key(fake_client)
+    collection = fake_client.seed(
+        "collections",
+        {
+            "merchant_id": merchant["id"],
+            "merchant_reference": "TXN-LATE-1",
+            "method": "STK_PUSH",
+            "status": "failed",
+            "amount": "1000.00",
+            "currency": "TZS",
+            "failure_reason_code": "expired",
+            "provider_resultcode": "000",
+        },
+    )
+    create_transaction(
+        fake_client,
+        uuid.UUID(merchant["id"]),
+        collection_id=collection["id"],
+        reference="TXN-20261202-LATE0001",
+        status="failed",
+        gross_amount="1000.00",
+        fee_amount="30.00",
+        net_amount="970.00",
+    )
+
+    data = client.get(URL.format("TXN-LATE-1"), headers=headers).json()["data"]
+
+    assert data["derived_from_collection"] is False
+    assert data["failure_reason_code"] == "expired"
+    assert "expired" in data["failure_reason"].lower()
+
+
+def test_a_successful_payment_reports_no_failure_reason(fake_client):
+    """And costs no extra read to find that out - `status` is the gate."""
+    merchant, headers = _merchant_with_key(fake_client)
+    _payment(fake_client, merchant, their_ref="TXN-GOOD-1")
+
+    data = client.get(URL.format("TXN-GOOD-1"), headers=headers).json()["data"]
+
+    assert data["status"] == "successful"
+    assert data["failure_reason_code"] is None
+    assert data["failure_reason"] is None

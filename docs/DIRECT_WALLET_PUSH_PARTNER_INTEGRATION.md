@@ -469,12 +469,27 @@ retry five times and then stop, which is the intended behaviour.
 - **No inbound request signing.** API key + TLS + optional IP allowlist
   only. The partner doc says so explicitly rather than implying HMAC. This
   is the main follow-up before a second large partner.
-- **`insufficient_balance`, `wrong_pin` and `timeout` never fire yet.** The
-  codes exist and are documented, but no confirmed Selcom response
-  distinguishes those cases, so they resolve to `provider_declined` or
-  `unknown_provider_error`. Add the mapping in
-  `app/services/failure_reasons.py` once a real response proves the code —
-  nothing else needs to change.
+- **`wrong_pin` and `timeout` never fire yet.** The codes exist and are
+  documented, but no confirmed Selcom response distinguishes those cases,
+  so they resolve to `provider_declined` or `unknown_provider_error`. Add
+  the mapping in `app/services/failure_reasons.py` once a real response
+  proves the code — nothing else needs to change.
+
+  **`insufficient_balance` now fires**, as of 2026-12-02, on Selcom
+  resultcode `9009`. The evidence: of 13,019 collections carrying that
+  code, the number whose provider message is not about balance is zero.
+  It is also the largest single failure cause here — 13,005 of the 16,413
+  collections stored as `provider_declined` are this, so most of what
+  this API used to call "declined" meant the customer had no money.
+  Expect to see it often, and treat it as a retry-later rather than an
+  error on your side.
+
+  Payments that failed *before* this mapping existed report it too. The
+  stored code is re-derived on read, so a payment that failed last week
+  answers `insufficient_balance` today — but any webhook you already
+  received for it said `provider_declined`. The refinement only ever
+  makes a vague code specific and never changes one that already named a
+  cause, so the two can disagree only in that direction.
 
   `expired` was in this list until `app/services/collection_expiry.py`
   existed. Note that in practice it now absorbs most of what those three

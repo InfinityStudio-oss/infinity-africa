@@ -7,11 +7,12 @@ on prose that changes when the provider rewords it, and that prose is not
 ours to forward.
 
 The important property here is restraint: only mappings this codebase can
-evidence are asserted. `insufficient_balance`, `wrong_pin` and `timeout`
-exist in the vocabulary so a partner can handle them the day Selcom
-distinguishes them, but nothing maps to them yet — inventing a mapping
-would mean telling a merchant "wrong PIN" about a payment that failed for
-some other reason.
+evidence are asserted. `insufficient_balance` earned its mapping on
+2026-12-02 — of 13,019 collections carrying Selcom resultcode 9009, the
+number whose message is not about balance is zero. `wrong_pin` and
+`timeout` still map to nothing, because inventing a mapping would mean
+telling a merchant "wrong PIN" about a payment that failed for some other
+reason.
 """
 
 import pytest
@@ -28,6 +29,7 @@ from app.services.failure_reasons import (
     all_reason_codes,
     message_for,
     normalize_failure_reason,
+    refine_stored_reason,
 )
 
 # --- the mappings that are actually evidenced -------------------------------
@@ -137,3 +139,86 @@ def test_no_message_names_the_provider():
     route through is not their integration detail."""
     for code in all_reason_codes():
         assert "selcom" not in message_for(code).lower()
+
+
+# --- resultcode 9009: the one mapping evidence earned -------------------
+
+
+def test_selcom_9009_means_the_customer_had_no_balance():
+    """A wallet push carries payment_status "FAIL", which names no cause,
+    so without the resultcode this resolved to the bare "declined".
+
+    79% of every collection this platform has ever stored as
+    `provider_declined` is this code.
+    """
+    code, message = normalize_failure_reason(payment_status="FAIL", resultcode="9009")
+
+    assert code == INSUFFICIENT_BALANCE
+    assert "balance" in message.lower()
+
+
+def test_an_unmapped_resultcode_is_still_only_declined():
+    """Restraint, still. 9003 is "Wrong credential" - ours, not the
+    customer's - and 400 covers several unrelated causes. One sample is
+    not a vocabulary."""
+    for resultcode in ("9003", "400", "080", "103"):
+        code, _message = normalize_failure_reason(payment_status="FAIL", resultcode=resultcode)
+        assert code == PROVIDER_DECLINED, resultcode
+
+
+def test_wrong_pin_and_timeout_are_still_claimed_by_nothing():
+    """The property the module exists to hold. If some future resultcode
+    starts resolving to these, it must be because a real response proved
+    it - not because a mapping was guessed."""
+    for resultcode in ("9009", "9003", "400", "080", "103", "500", "000"):
+        code, _ = normalize_failure_reason(payment_status="FAIL", resultcode=resultcode)
+        assert code not in (WRONG_PIN, TIMEOUT), resultcode
+
+
+# --- reading history back ----------------------------------------------
+
+
+def test_a_stored_vague_reason_is_refined_by_the_resultcode():
+    """These columns are written once, when the collection fails, so
+    13,005 payments already in the table say "The payment was declined."
+    while their resultcode said all along that the wallet was empty.
+    Re-deriving at read time is what lets a merchant see the real reason
+    for a payment that failed last week, with no backfill."""
+    code, message = refine_stored_reason(
+        failure_reason_code=PROVIDER_DECLINED, provider_resultcode="9009"
+    )
+
+    assert code == INSUFFICIENT_BALANCE
+    assert "balance" in message.lower()
+
+
+def test_an_unknown_stored_reason_is_also_eligible():
+    code, _ = refine_stored_reason(failure_reason_code=UNKNOWN, provider_resultcode="9009")
+
+    assert code == INSUFFICIENT_BALANCE
+
+
+def test_a_reason_that_already_names_a_cause_is_never_overwritten():
+    """The safety property. This may only fill in a blank, never
+    contradict what a webhook has already told a partner - so a stored
+    code that names a cause wins even against a resultcode that maps."""
+    for stored in (USER_CANCELLED, EXPIRED, REVERSED):
+        code, _ = refine_stored_reason(failure_reason_code=stored, provider_resultcode="9009")
+        assert code == stored, stored
+
+
+def test_an_unrefinable_reason_is_returned_unchanged():
+    code, message = refine_stored_reason(
+        failure_reason_code=PROVIDER_DECLINED, provider_resultcode="400"
+    )
+
+    assert code == PROVIDER_DECLINED
+    assert message == message_for(PROVIDER_DECLINED)
+
+
+def test_a_row_that_records_no_failure_gets_no_reason():
+    """A successful payment must not acquire a reason it does not have -
+    message_for() answers "could not be completed" for an unknown code,
+    which would be a lie here."""
+    assert refine_stored_reason(failure_reason_code=None, provider_resultcode=None) == (None, None)
+    assert refine_stored_reason(failure_reason_code="", provider_resultcode="") == (None, None)

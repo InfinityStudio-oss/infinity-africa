@@ -32,6 +32,29 @@ class TransactionResponse(BaseModel):
     # stored here — see app/services/customer_lookup.py. Null for withdrawals
     # (no paying customer) and QR scans (no phone captured), never guessed.
     customer_phone: str | None = None
+    # Why a failed payment failed. Resolved through collection_id, like
+    # customer_phone above, because `transactions` records the money and
+    # the collection records what the provider said.
+    #
+    # Without these, `status: "failed"` was the whole answer a partner
+    # got, and the single most common cause on this platform - the
+    # customer's wallet being empty - was indistinguishable from a
+    # provider outage or a mistyped number. `failure_reason_code` is the
+    # closed vocabulary to switch on (app/services/failure_reasons.py);
+    # `failure_reason` is a sentence safe to show a person. Both null for
+    # anything that has not failed.
+    failure_reason_code: str | None = None
+    failure_reason: str | None = None
+    # True when this payment failed before a `transactions` row was ever
+    # created, so everything above is derived from the collection and
+    # `id` carries the collection's id rather than a transaction's.
+    #
+    # Those payments used to 404 here, which told a partner polling for
+    # status that a payment they had just started did not exist - 1,728
+    # of them in one week across 14 merchants. A payment that failed is
+    # not a payment that is missing, so this answers instead, and says
+    # plainly that it is answering from the collection.
+    derived_from_collection: bool = False
     metadata: dict[str, Any]
     created_at: datetime
     updated_at: datetime
@@ -100,6 +123,9 @@ class ServiceActivation(BaseModel):
 
 class PaymentTrackingResponse(BaseModel):
     transaction_id: str
+    # "sandbox" / "live" where a row records it - today only payouts.
+    # None means not recorded, never "live by default".
+    environment: str | None = None
     identifiers: PaymentTrackingIdentifiers
     payment: list[PaymentTrackingStep]
     webhooks: PaymentTrackingWebhooks

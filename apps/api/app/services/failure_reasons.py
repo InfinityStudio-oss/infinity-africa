@@ -17,14 +17,17 @@ app/services/checkout_reconciliation.py, where those values already drive
 the internal status decision). Everything else resolves to
 `provider_declined` or `unknown_provider_error`.
 
-Deliberately NOT claimed: `insufficient_balance`, `wrong_pin` and
-`timeout` are defined in the vocabulary because a partner should be able
-to handle them the day Selcom starts distinguishing them, but nothing
-currently maps to them — no confirmed provider code for those cases
-exists in this codebase, and inventing a mapping would mean telling a
-merchant "wrong PIN" for a payment that actually failed for another
-reason. When a real response proves the code, add it here and the rest of
-the stack picks it up with no other change.
+`insufficient_balance` is now claimed, on Selcom resultcode 9009 — see
+_BY_RESULTCODE below for the evidence.
+
+Still deliberately NOT claimed: `wrong_pin` and `timeout` are defined in
+the vocabulary because a partner should be able to handle them the day
+Selcom starts distinguishing them, but nothing currently maps to them —
+no confirmed provider code for those cases exists in this codebase, and
+inventing a mapping would mean telling a merchant "wrong PIN" for a
+payment that actually failed for another reason. When a real response
+proves the code, add it here and the rest of the stack picks it up with
+no other change.
 """
 
 from typing import Final
@@ -65,6 +68,35 @@ _BY_PAYMENT_STATUS: Final[dict[str, str]] = {
     "EXPIRED": EXPIRED,
 }
 
+# Selcom's own `resultcode`, where it identifies a cause that
+# payment_status does not. A wallet push carries payment_status "FAIL",
+# which is not in the table above, so without this every one of these
+# resolves to the bare "The payment was declined."
+#
+# **9009 is asserted on evidence, not on Selcom's documentation.** Of
+# 13,019 collections carrying resultcode 9009, the number whose
+# provider_message is not about balance is **zero** - every one reads
+# "The balance of customer is not enough for the payment". It is also the
+# single largest failure cause on the platform: 13,005 of the 16,413
+# collections stored as `provider_declined` are this, so 79% of every
+# "The payment was declined." we have ever shown a merchant actually
+# meant the customer had no money. Measured 2026-12-02, which is also
+# when a merchant asked why his payments were failing and nothing in the
+# API could tell him.
+#
+# Nothing else is claimed from a resultcode yet. The remainder, all low
+# volume, are recorded here so the next person does not have to re-derive
+# them, and NOT mapped because one sample is not a vocabulary:
+#   9003 "Wrong credential"       - ours, not the customer's. Worth an
+#                                   alert rather than a reason code.
+#   080  "<operator> not supported for this service" (TTCL, NOK)
+#   103  "user having another on going USSD session"
+#   400  "account is locked from sending" / "PIN parameter is mandatory"
+#   500  "Payment token generation failed"  -> provider_unavailable
+_BY_RESULTCODE: Final[dict[str, str]] = {
+    "9009": INSUFFICIENT_BALANCE,
+}
+
 
 def normalize_failure_reason(
     *,
@@ -87,6 +119,14 @@ def normalize_failure_reason(
         code = _BY_PAYMENT_STATUS[status_key]
         return code, _MESSAGES[code]
 
+    # Checked before the generic resultcode fallback at the bottom, and
+    # before internal_reason, because a provider code that names the
+    # cause beats a reason this platform inferred without one.
+    result_key = (resultcode or "").strip()
+    if result_key in _BY_RESULTCODE:
+        code = _BY_RESULTCODE[result_key]
+        return code, _MESSAGES[code]
+
     if internal_reason:
         key = internal_reason.strip().lower()
         if key in _MESSAGES:
@@ -107,6 +147,45 @@ def normalize_failure_reason(
 def message_for(reason_code: str | None) -> str:
     """The merchant-facing sentence for a stored code."""
     return _MESSAGES.get((reason_code or "").strip().lower(), _MESSAGES[UNKNOWN])
+
+
+def refine_stored_reason(
+    *, failure_reason_code: str | None, provider_resultcode: str | None
+) -> tuple[str | None, str | None]:
+    """The reason to SHOW for a stored failure, which is not always the
+    reason that was stored.
+
+    These columns are written once, when the collection fails, so every
+    row already in the table carries whatever this module knew that day.
+    When a mapping is added, history keeps the vaguer answer - and on
+    2026-12-02 that was 13,005 payments stored as "The payment was
+    declined." whose resultcode had said all along that the customer's
+    balance was too low. Re-deriving at read time is what lets a merchant
+    see the real reason for a payment that failed last week, with no
+    backfill and no migration.
+
+    **It only ever makes a vague answer more specific.** A stored code
+    that already names a cause is returned untouched, so this can never
+    contradict what a webhook has already told a partner - it can only
+    fill in a blank. `provider_declined` and `unknown_provider_error` are
+    the two codes that name no cause, and they are the only ones eligible
+    to be replaced.
+
+    Returns (code, merchant_safe_message), both None when the row records
+    no failure at all.
+    """
+    stored = (failure_reason_code or "").strip().lower()
+
+    if stored and stored not in (PROVIDER_DECLINED, UNKNOWN):
+        return stored, message_for(stored)
+
+    refined = _BY_RESULTCODE.get((provider_resultcode or "").strip())
+    if refined:
+        return refined, _MESSAGES[refined]
+
+    if stored:
+        return stored, message_for(stored)
+    return None, None
 
 
 def all_reason_codes() -> list[str]:
