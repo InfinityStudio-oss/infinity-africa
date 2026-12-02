@@ -29,6 +29,8 @@ const LABELS: Record<string, string> = {
   selcom_outbound_max_concurrent: "Selcom calls at once",
   selcom_reconcile_batch_size: "Reconcile batch size",
   collection_push_expiry_minutes: "Payment expiry (minutes)",
+  collection_push_per_customer_limit: "Prompts per customer",
+  collection_push_per_customer_window_seconds: "Prompts per customer window (s)",
   webhook_delivery_interval_seconds: "Webhook delivery interval (s)",
   require_super_admin_mfa: "Require Super Admin 2FA",
   cache_enabled: "Cache enabled",

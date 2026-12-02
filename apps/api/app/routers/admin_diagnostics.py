@@ -230,6 +230,21 @@ _REPORTED_SETTINGS = (
     "auto_withdrawals_enabled",
     "auto_withdrawal_max_amount_tzs",
     "auto_withdrawal_daily_limit_tzs",
+    # The per-customer push throttle, added 2026-12-02 when it was raised
+    # from 5 to 8 and there was no way to confirm the new value had
+    # reached production short of a Super Admin bearer token and curl.
+    # It is the limit that actually refuses pushes - 214 in one day - and
+    # `source` matters more here than on most rows: a stale
+    # COLLECTION_PUSH_PER_CUSTOMER_LIMIT left in Railway silently beats
+    # the shipped default, so a code change could look deployed and
+    # change nothing. "env" here means something other than the committed
+    # default decided this number.
+    #
+    # Also the one setting on this list that can disable a payment-path
+    # guard outright (0 switches the throttle off), which is worth being
+    # able to read at a glance rather than inferring from behaviour.
+    "collection_push_per_customer_limit",
+    "collection_push_per_customer_window_seconds",
 )
 
 

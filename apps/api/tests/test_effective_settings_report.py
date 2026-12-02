@@ -97,6 +97,25 @@ def test_numeric_ceilings_are_reported(fake_client, admin):
         assert isinstance(body[name]["value"], int)
 
 
+def test_the_per_customer_push_throttle_is_reported(fake_client, admin):
+    """The limit that actually refuses pushes - 214 in a day on
+    2026-12-02 - and the one place a stale Railway variable would beat a
+    committed default silently, making a deploy look like it had changed
+    nothing. `source` is what distinguishes those two.
+
+    Reported with its window, because the number alone does not say what
+    it is a limit over, and 0 here disables a payment-path guard
+    outright."""
+    body = client.get(URL, headers=auth_headers(admin)).json()["data"]["settings"]
+
+    limit = body["collection_push_per_customer_limit"]
+    window = body["collection_push_per_customer_window_seconds"]
+
+    assert isinstance(limit["value"], int)
+    assert isinstance(window["value"], int)
+    assert limit["source"] in ("env", "default")
+
+
 # --- it must never leak a secret ---------------------------------------
 
 
