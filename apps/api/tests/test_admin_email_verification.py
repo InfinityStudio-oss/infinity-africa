@@ -223,6 +223,36 @@ def test_confirming_records_the_address_IN_FULL(fake_client):
     assert "bypassed" in entry["metadata"]["note"]
 
 
+def test_confirming_works_when_auth_returns_datetimes_like_production(fake_client, monkeypatch):
+    """The real supabase-py User carries email_confirmed_at as a datetime,
+    not a string. Passed through raw into the audit metadata it is not
+    JSON serialisable, and the Confirm button failed with
+    "TypeError <- ExceptionGroup at audit.py" - after Supabase Auth had
+    already confirmed the address, so the action happened unaudited."""
+    import json
+    from datetime import UTC, datetime
+
+    headers = _admin(fake_client)
+    merchant_id, _ = _stranded(fake_client)
+
+    admin_api = fake_client.auth.admin
+    real_update = admin_api.update_user_by_id
+
+    def update_with_datetime(user_id, attributes):
+        result = real_update(user_id, attributes)
+        result.user.email_confirmed_at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+        return result
+
+    monkeypatch.setattr(admin_api, "update_user_by_id", update_with_datetime)
+
+    response = client.post(f"/v1/admin/merchants/{merchant_id}/confirm-email", headers=headers)
+
+    assert response.status_code == 200, response.text
+    entry = _audits(fake_client, "merchant.email_confirmed_by_admin")[0]
+    assert entry["metadata"]["confirmed_at"] == "2026-12-03T10:00:00+00:00"
+    json.dumps(entry["metadata"])  # what the real insert has to do
+
+
 def test_confirming_an_account_with_no_usable_address_is_refused(fake_client):
     # Nothing to confirm, and confirming an empty address would strand
     # the account with the signal removed.
