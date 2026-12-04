@@ -262,11 +262,11 @@ export default function DirectWalletPushPage() {
               <tr className="border-b border-outline-variant">
                 <td className="py-2 pr-4">Tigo / Mixx by Yas</td>
                 <td className="py-2 pr-4 font-semibold text-on-surface">TZS 1,000</td>
-                <td className="py-2 font-mono text-xs">065, 067, 071, 077</td>
+                <td className="py-2 font-mono text-xs">065, 067, 070, 071, 077</td>
               </tr>
               <tr>
                 <td className="py-2 pr-4">M-Pesa, Airtel Money, HaloPesa, TTCL Pesa</td>
-                <td className="py-2 pr-4 font-semibold text-on-surface">TZS 100</td>
+                <td className="py-2 pr-4 font-semibold text-on-surface">TZS 200</td>
                 <td className="py-2 font-mono text-xs">all others</td>
               </tr>
             </tbody>
@@ -276,7 +276,8 @@ export default function DirectWalletPushPage() {
         <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
           Below the minimum you get a <Code>400</Code> with the code <Code>AMOUNT_BELOW_OPERATOR_MINIMUM</Code>. No
           collection is created and no prompt is sent, so there is nothing to cancel and nothing to reconcile — fix the
-          amount and send a new request.
+          amount and send a new request. TZS 1,000 exactly is accepted. Below TZS 200 on any other network the code is
+          the same and the message is <Code>Minimum payment amount is TZS 200.</Code>
         </p>
 
         <div className="mb-4">
@@ -290,10 +291,33 @@ export default function DirectWalletPushPage() {
 }`}</CodeBlock>
         </div>
 
-        <Callout title="Check this before you send">
-          The <Code>message</Code> is written for your customer and is safe to show them as-is. Checking the prefix on
-          your side first saves them a round trip and lets you offer another network before they commit to paying.
+        <Callout title="What your billing system must do">
+          <ol className="list-decimal pl-5 space-y-1">
+            <li>
+              Show <Code>error.message</Code> to the customer as it is. It is written for them and is safe to display.
+            </li>
+            <li>Stop the loading state immediately. This is a final answer, not a pending one.</li>
+            <li>
+              Do not poll. No <Code>collection_id</Code> is returned, so there is nothing to look up and no webhook will
+              arrive.
+            </li>
+            <li>
+              Do not retry automatically. The same amount to the same number is refused every time. Send a new request,
+              with a new <Code>Idempotency-Key</Code>, only after the customer changes the amount or the number.
+            </li>
+          </ol>
+          <p className="mt-2">
+            Branch on <Code>error.code</Code>, not on the HTTP status or the message text. Checking the prefix on your
+            side first saves the customer a round trip.
+          </p>
         </Callout>
+
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          This applies to every push endpoint: <Code>wallet-push</Code>, <Code>selcom-pesa</Code> and the older{" "}
+          <Code>ussd-push</Code>, <Code>stk-push</Code> and <Code>selcom-pesa-push</Code>. The hosted payment page (
+          <Code>POST /v1/collections</Code>) and <Code>POST /v1/collections/qr</Code> only apply the TZS 200 minimum,
+          because the customer chooses their network when they pay. Sandbox keys run the same check and return the same response.
+        </p>
       </section>
 
       <section className="mb-12">
