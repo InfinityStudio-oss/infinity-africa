@@ -441,11 +441,13 @@ class Settings(BaseSettings):
     selcom_checkout_webhook_url: str = ""
 
     # Which Selcom Checkout remarks field carries the payment recovery
-    # reference into the customer's SMS "Remark" line. Selcom has said a
-    # reference can appear there, but which request field it reads -
-    # buyer_remarks, merchant_remarks, or both - has NOT been supplied to
-    # this codebase. So this is off ("") until someone sets it from
-    # Selcom's written answer; it is never guessed and never sets both.
+    # reference into the customer's SMS "Remarks" line.
+    # Confirmed in production on 2026-12-05: with "merchant_remarks", a
+    # live Vodacom M-Pesa payment's SMS showed the same reference as its
+    # receipt under "Remarks". Production runs with merchant_remarks.
+    # Airtel Money, Mixx by Yas and HaloPesa are not yet checked.
+    # The default stays "" (off) so a new environment opts in knowingly;
+    # it never sets both fields.
     #   ""                  -> no remarks are added (default)
     #   "buyer_remarks"     -> the reference goes in buyer_remarks
     #   "merchant_remarks"  -> the reference goes in merchant_remarks
