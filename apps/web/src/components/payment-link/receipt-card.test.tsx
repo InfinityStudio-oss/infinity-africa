@@ -116,3 +116,30 @@ describe("ReceiptCard", () => {
     expect(screen.getByRole("link", { name: "Back to payment status" })).toHaveAttribute("href", "/pay/test-slug");
   });
 });
+
+describe("ReceiptCard payment reference", () => {
+  it("shows the recovery reference with a copy button, apart from the other identifiers", () => {
+    render(<ReceiptCard receipt={{ ...receipt, recovery_reference: "ABCDEFGHJK" }} slug="test-slug" />);
+
+    const section = screen.getByRole("region", { name: /Payment reference · Kumbukumbu ya malipo/ });
+    expect(section).toHaveTextContent("ABCDEFGHJK");
+    expect(screen.getByRole("button", { name: "Copy payment reference" })).toBeInTheDocument();
+    // Selcom's reference is still shown, under its own label.
+    expect(screen.getByText("S20690471578")).toBeInTheDocument();
+  });
+
+  it("offers it as a support reference and promises nothing about reconnection", () => {
+    render(<ReceiptCard receipt={{ ...receipt, recovery_reference: "ABCDEFGHJK" }} slug="test-slug" />);
+
+    expect(screen.getByText(/if they offer one/)).toBeInTheDocument();
+    expect(screen.getByText(/ikiwa mfumo wako unaruhusu, au wasiliana na mtoa huduma/)).toBeInTheDocument();
+    expect(screen.queryByText(/will be (re)?connected/i)).not.toBeInTheDocument();
+  });
+
+  it("shows nothing for an older payment that has no reference", () => {
+    render(<ReceiptCard receipt={{ ...receipt, recovery_reference: null }} slug="test-slug" />);
+
+    expect(screen.queryByText(/Kumbukumbu ya malipo/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy payment reference" })).not.toBeInTheDocument();
+  });
+});

@@ -198,3 +198,26 @@ describe("TransactionDetailDrawer tracking", () => {
     expect(screen.queryByText("Sandbox")).not.toBeInTheDocument();
   });
 });
+
+describe("TransactionDetailDrawer recovery reference", () => {
+  beforeEach(() => getTransactionTracking.mockReset());
+
+  it("shows the customer's payment reference with a copy button when there is one", async () => {
+    getTransactionTracking.mockResolvedValue({
+      data: tracking({ identifiers: { ...tracking().identifiers, recovery_reference: "ABCDEFGHJK" } }),
+    });
+    await renderDrawer();
+
+    expect(screen.getByText("Customer payment reference")).toBeInTheDocument();
+    expect(screen.getByText("ABCDEFGHJK")).toBeInTheDocument();
+    // The merchant's own reference is still its own row.
+    expect(screen.getByText("SUB-4471-NOV")).toBeInTheDocument();
+  });
+
+  it("leaves the row out for an older payment without one", async () => {
+    getTransactionTracking.mockResolvedValue({ data: tracking() });
+    await renderDrawer();
+
+    expect(screen.queryByText("Customer payment reference")).not.toBeInTheDocument();
+  });
+});

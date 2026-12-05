@@ -286,6 +286,7 @@ def build_payment_tracking(client: Client, *, transaction: dict) -> dict:
             # The one value to share with a billing system.
             "payment_id": str(collection["id"]) if collection else None,
             "merchant_reference": collection.get("merchant_reference") if collection else None,
+            "recovery_reference": collection.get("recovery_reference") if collection else None,
             "transaction_reference": transaction.get("reference"),
             "provider_reference": transaction.get("provider_reference")
             or (collection.get("provider_reference") if collection else None),

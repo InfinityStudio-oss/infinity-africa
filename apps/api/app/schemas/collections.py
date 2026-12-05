@@ -55,6 +55,9 @@ class CollectionResponse(BaseModel):
     payment_link_id: uuid.UUID | None = None
     invoice_id: uuid.UUID | None = None
     merchant_reference: str | None = None
+    # Payment recovery reference; null on collections created before it
+    # existed.
+    recovery_reference: str | None = None
     method: str
     amount: Decimal
     currency: str

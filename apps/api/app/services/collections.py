@@ -46,6 +46,7 @@ from app.services.ledger import post_collection_entries, reverse_collection_entr
 from app.services.merchant_gate import require_approved_merchant
 from app.services.notifications_service import notify_admin, notify_merchant
 from app.services.payment_rejections import assert_amount_allowed_recording
+from app.services.recovery_references import reserve_recovery_reference
 from app.services.provider_references import (
     insert_transaction_tolerating_repeated_reference,
 )
@@ -121,6 +122,12 @@ async def create_processing_collection(
     # apply the network-specific rule themselves, before this.
     assert_amount_allowed(amount)
 
+    # The older push/QR routes have no checkout order to carry the
+    # reference, so the collection holds its own - reserved here, before
+    # the row exists and before the provider is called. These routes are
+    # never reached with a sandbox key.
+    recovery_reference = reserve_recovery_reference(client, merchant_id=merchant_id, environment="live")
+
     if source is None:
         if invoice_id:
             source = "INVOICE"
@@ -138,6 +145,7 @@ async def create_processing_collection(
             "payment_link_id": str(payment_link_id) if payment_link_id else None,
             "invoice_id": str(invoice_id) if invoice_id else None,
             "merchant_reference": merchant_reference,
+            "recovery_reference": recovery_reference,
             "method": method.value,
             "amount": str(amount),
             "currency": currency,
@@ -226,6 +234,10 @@ def _collection_webhook_payload(
         # so existing integrations parsing "reference" keep working; new
         # integrations can use the clearer name directly.
         "merchant_reference": collection.get("merchant_reference"),
+        # The 10-character payment recovery reference a customer can type
+        # into a billing provider's "Already paid" screen. Always present
+        # as a key; null for collections created before it existed.
+        "recovery_reference": collection.get("recovery_reference"),
         "amount": collection["amount"],
         "currency": collection["currency"],
         "status": external_status,

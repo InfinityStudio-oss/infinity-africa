@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyButton } from "@/components/portal/copy-button";
 import { formatCurrency, formatDateTime, maskAccountIdentifier } from "@/lib/format";
 import type { PublicCollectionReceipt } from "@/lib/payment-links";
 
@@ -67,6 +68,8 @@ export function ReceiptCard({ receipt, slug }: { receipt: PublicCollectionReceip
           {receipt.completed_at && <Row label="Date" value={formatDateTime(receipt.completed_at)} />}
         </dl>
 
+        {receipt.recovery_reference && <RecoveryReference value={receipt.recovery_reference} />}
+
         <p className="mt-6 border-t border-dashed border-outline-variant pt-4 text-center text-xs text-on-surface-variant">
           Powered by InfinityPay.
         </p>
@@ -95,6 +98,50 @@ export function ReceiptCard({ receipt, slug }: { receipt: PublicCollectionReceip
         Back to payment status
       </a>
     </div>
+  );
+}
+
+/**
+ * The payer's payment reference, with a copy button.
+ *
+ * Worded as a support reference on purpose: some billing systems let a
+ * customer type it into an "Already paid / Nimeshalipa" screen to get
+ * their service back, but not all do, and this page cannot know which
+ * one the merchant uses. So it says what the reference is for without
+ * promising that it will reconnect anyone.
+ *
+ * Shown separately from "Selcom reference" and the receipt number: those
+ * are other identifiers with other jobs, and none of them is this one.
+ */
+function RecoveryReference({ value }: { value: string }) {
+  return (
+    <section
+      aria-labelledby="recovery-reference-label"
+      className="mt-6 rounded-lg border border-outline-variant bg-surface-container-low p-4"
+    >
+      <p id="recovery-reference-label" className="text-xs font-semibold uppercase tracking-wide text-on-surface-variant">
+        Payment reference · Kumbukumbu ya malipo
+      </p>
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <span
+          id="copyable-payment-reference"
+          className="font-mono text-xl font-bold tracking-[0.15em] text-on-surface"
+        >
+          {value}
+        </span>
+        <span className="print:hidden">
+          <CopyButton value={value} describes="payment reference" />
+        </span>
+      </div>
+      <p className="mt-3 text-xs leading-relaxed text-on-surface-variant">
+        Keep this reference. If the service you paid for has not started, use it on the business&apos;s
+        &ldquo;Already paid&rdquo; screen if they offer one, or give it to them when you contact support.
+      </p>
+      <p lang="sw" className="mt-1.5 text-xs leading-relaxed text-on-surface-variant">
+        Malipo yako yamefanikiwa. Ikiwa huduma haijawashwa, tumia kumbukumbu hii kwenye &lsquo;Nimeshalipa&rsquo; ikiwa
+        mfumo wako unaruhusu, au wasiliana na mtoa huduma.
+      </p>
+    </section>
   );
 }
 

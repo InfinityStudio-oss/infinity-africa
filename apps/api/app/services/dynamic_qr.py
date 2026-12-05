@@ -85,6 +85,9 @@ async def execute_dynamic_qr_for_payment_link(client: Client, *, payment_link: d
         "merchant_id": str(merchant_id),
         "payment_link_id": payment_link_id,
         "checkout_order_id": order["id"],
+        # The attempt's reference, copied from the order it belongs to.
+        # The collections_recovery_reference_sync trigger enforces the same.
+        "recovery_reference": order.get("recovery_reference"),
         "method": _METHOD_LABEL,
         "amount": str(payment_link["amount"]),
         "currency": payment_link["currency"],
@@ -201,6 +204,9 @@ async def execute_qr_collection(
         "invoice_id": str(invoice_id) if invoice_id else None,
         "merchant_reference": merchant_reference,
         "checkout_order_id": order["id"],
+        # The attempt's reference, copied from the order it belongs to.
+        # The collections_recovery_reference_sync trigger enforces the same.
+        "recovery_reference": order.get("recovery_reference"),
         "method": _METHOD_LABEL,
         "amount": str(amount),
         "currency": currency,

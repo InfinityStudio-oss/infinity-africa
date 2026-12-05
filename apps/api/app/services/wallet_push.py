@@ -169,6 +169,9 @@ async def execute_wallet_push_for_payment_link(client: Client, *, payment_link: 
         "merchant_id": str(merchant_id),
         "payment_link_id": payment_link_id,
         "checkout_order_id": order["id"],
+        # The attempt's reference, copied from the order it belongs to.
+        # The collections_recovery_reference_sync trigger enforces the same.
+        "recovery_reference": order.get("recovery_reference"),
         "method": _WALLET_PUSH_METHOD_LABEL,
         "amount": str(payment_link["amount"]),
         "currency": payment_link["currency"],
@@ -195,6 +198,9 @@ async def execute_wallet_push_for_payment_link(client: Client, *, payment_link: 
                 "status": "failed",
                 **failure_columns(internal_reason="provider_unavailable"),
                 "checkout_order_id": order["id"],
+                # The attempt's reference, copied from the order it belongs to.
+                # The collections_recovery_reference_sync trigger enforces the same.
+                "recovery_reference": order.get("recovery_reference"),
                 "provider_resultcode": order.get("provider_result_code"),
                 "provider_result": order.get("provider_result"),
                 "provider_message": order.get("provider_message"),
@@ -349,6 +355,9 @@ async def execute_wallet_push_collection(
         "invoice_id": str(invoice_id) if invoice_id else None,
         "merchant_reference": merchant_reference,
         "checkout_order_id": order["id"],
+        # The attempt's reference, copied from the order it belongs to.
+        # The collections_recovery_reference_sync trigger enforces the same.
+        "recovery_reference": order.get("recovery_reference"),
         "method": _WALLET_PUSH_METHOD_LABEL,
         "amount": str(amount),
         "currency": currency,

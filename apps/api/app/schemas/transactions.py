@@ -75,6 +75,9 @@ class PaymentTrackingIdentifiers(BaseModel):
     # The integrator's own order/subscriber reference, exactly as they
     # sent it (collections.merchant_reference). Theirs, not ours.
     merchant_reference: str | None = None
+    # The payer's 10-character payment recovery reference. Null for
+    # withdrawals, fees, and payments made before it existed.
+    recovery_reference: str | None = None
     # InfinityPay's ledger handle for this row (transactions.reference).
     transaction_reference: str | None = None
     # The mobile-money provider's receipt/transaction id.

@@ -79,6 +79,16 @@ class _Result:
 
 @pytest.fixture
 def selcom_returns_a_duplicate(monkeypatch):
+    """Selcom answers with a reference we already hold.
+
+    Since payment recovery references were added, the order is written
+    as `preparing` BEFORE Selcom is called, and Selcom's answer is then
+    recorded with an update. So a repeated Selcom reference now meets the
+    unique index on that update rather than on an insert. The property
+    these tests hold is unchanged: the payment survives, and nothing else
+    is swallowed.
+    """
+
     class _Client:
         def __init__(self, **_kwargs):
             pass
@@ -88,6 +98,10 @@ def selcom_returns_a_duplicate(monkeypatch):
 
     monkeypatch.setattr(checkout_orders, "SelcomCheckoutHTTPClient", _Client)
     monkeypatch.setattr(checkout_orders, "get_selcom_checkout_credentials", lambda: None)
+    monkeypatch.setattr(checkout_orders, "reserve_recovery_reference", lambda *_a, **_k: "ABCDEFGHJK")
+    monkeypatch.setattr(
+        checkout_orders, "insert_row", lambda _client, _table, data: {"id": str(uuid.uuid4()), **data}
+    )
 
 
 async def _create(client):
@@ -108,35 +122,35 @@ async def test_the_payment_survives_a_repeated_reference(selcom_returns_a_duplic
     """The regression. Before this, the second order 500d the merchant."""
     attempts = []
 
-    def fake_insert(_client, _table, data):
+    def fake_update(_client, _table, row_id, data, **_kwargs):
         attempts.append(data)
         if len(attempts) == 1:
             raise _DUPLICATE
-        return {"id": str(uuid.uuid4()), **data}
+        return {"id": str(row_id), "order_id": "ORD-1", "recovery_reference": "ABCDEFGHJK", **data}
 
-    monkeypatch.setattr(checkout_orders, "insert_row", fake_insert)
+    monkeypatch.setattr(checkout_orders, "update_row", fake_update)
 
     order = await _create(object())
 
-    assert len(attempts) == 2, "the insert was not retried without the duplicated column"
+    assert len(attempts) == 2, "the outcome was not re-recorded without the duplicated column"
     assert attempts[0]["provider_reference"] == "0289999288"
     assert attempts[1]["provider_reference"] is None
     # Nothing else about the order changed, and Selcom's reply is intact.
-    assert order["order_id"] == attempts[0]["order_id"]
     assert order["status"] == "created"
+    assert order["recovery_reference"] == "ABCDEFGHJK"
     assert order["raw_response"]["reference"] == "0289999288"
 
 
 @pytest.mark.asyncio
-async def test_a_healthy_order_is_inserted_once(selcom_returns_a_duplicate, monkeypatch):
+async def test_a_healthy_order_is_recorded_once(selcom_returns_a_duplicate, monkeypatch):
     """No second write when the first one worked."""
     attempts = []
 
-    def fake_insert(_client, _table, data):
+    def fake_update(_client, _table, row_id, data, **_kwargs):
         attempts.append(data)
-        return {"id": str(uuid.uuid4()), **data}
+        return {"id": str(row_id), **data}
 
-    monkeypatch.setattr(checkout_orders, "insert_row", fake_insert)
+    monkeypatch.setattr(checkout_orders, "update_row", fake_update)
 
     order = await _create(object())
 
@@ -145,14 +159,14 @@ async def test_a_healthy_order_is_inserted_once(selcom_returns_a_duplicate, monk
 
 
 @pytest.mark.asyncio
-async def test_an_unrelated_insert_failure_still_surfaces(selcom_returns_a_duplicate, monkeypatch):
+async def test_an_unrelated_write_failure_still_surfaces(selcom_returns_a_duplicate, monkeypatch):
     """Only the one known provider quirk is recovered from. Everything
     else is a real error and must reach the caller."""
 
-    def fake_insert(_client, _table, _data):
+    def fake_update(_client, _table, _row_id, _data, **_kwargs):
         raise _api_error("null value in column violates not-null constraint", "23502")
 
-    monkeypatch.setattr(checkout_orders, "insert_row", fake_insert)
+    monkeypatch.setattr(checkout_orders, "update_row", fake_update)
 
     with pytest.raises(APIError):
         await _create(object())

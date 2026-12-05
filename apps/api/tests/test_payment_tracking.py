@@ -248,7 +248,22 @@ def test_the_three_references_are_returned_separately(fake_client):
         "merchant_reference": "SUB-4471-NOV",
         "transaction_reference": transaction["reference"],
         "provider_reference": "SEL-998877",
+        # A payment from before recovery references existed has none, and
+        # is shown as having none rather than given one.
+        "recovery_reference": None,
     }
+
+
+def test_a_payment_with_a_recovery_reference_shows_it_beside_the_others(fake_client):
+    merchant_id, headers = _merchant(fake_client)
+    collection, transaction = _paid(fake_client, merchant_id, recovery_reference="ABCDEFGHJK")
+
+    ids = _tracking(headers, transaction["id"]).json()["data"]["identifiers"]
+
+    assert ids["recovery_reference"] == "ABCDEFGHJK"
+    # The merchant's own reference keeps its field and value.
+    assert ids["merchant_reference"] == "SUB-4471-NOV"
+    assert ids["payment_id"] == collection["id"]
 
 
 def test_the_payment_id_is_the_collection_id_the_api_and_webhooks_already_return(fake_client):

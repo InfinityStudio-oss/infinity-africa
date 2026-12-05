@@ -111,6 +111,14 @@ export function TransactionDetailDrawer({
                 value={ids ? ids.merchant_reference : null}
                 hint="The reference your own system sent when it created the payment."
               />
+              {ids?.recovery_reference && (
+                <Reference
+                  label="Customer payment reference"
+                  value={ids.recovery_reference}
+                  hint="The 10-character reference on the customer's receipt. A billing system can look the payment up with it; it does not by itself prove who is entitled to a service."
+                  copy
+                />
+              )}
             </div>
           )}
 

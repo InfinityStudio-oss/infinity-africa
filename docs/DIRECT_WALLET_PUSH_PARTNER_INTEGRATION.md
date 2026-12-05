@@ -112,6 +112,7 @@ before your first call.
   "data": {
     "collection_id": "3f2a...",
     "reference": "INV-2026-000412",
+    "recovery_reference": "H4K7N2Q9TW",
     "status": "processing",
     "message": "Payment prompt sent. Please approve on your phone."
   }
@@ -122,6 +123,11 @@ before your first call.
 > mark an order paid from this response. Wait for the
 > `collection.success` webhook, or poll
 > `GET /v1/collections/{collection_id}`.
+
+`recovery_reference` is a 10-character code the customer can be shown and
+later type into an "Already paid" screen. It is a lookup key, not proof of
+payment, and it is `null` on payments made before it was introduced. See
+[PAYMENT_RECOVERY_REFERENCE_PARTNER_GUIDE.md](PAYMENT_RECOVERY_REFERENCE_PARTNER_GUIDE.md).
 
 ### Response — 400 Amount below the network minimum
 
