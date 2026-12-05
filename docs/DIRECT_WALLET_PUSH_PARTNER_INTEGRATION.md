@@ -123,6 +123,80 @@ before your first call.
 > `collection.success` webhook, or poll
 > `GET /v1/collections/{collection_id}`.
 
+### Response — 400 Amount below the network minimum
+
+Some networks refuse small pushes. We check the amount against the
+customer's network **before** anything is created:
+
+| Network | Minimum | Prefixes |
+|---|---|---|
+| Tigo / Mixx by Yas | TZS 1,000 | 065, 067, 070, 071, 077 |
+| M-Pesa, Airtel Money, HaloPesa, TTCL Pesa | TZS 200 | all others |
+
+Below the minimum, for example TZS 500 or TZS 999 to a Mixx by Yas
+number, you get this response:
+
+```
+HTTP/1.1 400 Bad Request
+```
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "AMOUNT_BELOW_OPERATOR_MINIMUM",
+    "message": "Minimum amount for Tigo / Mixx by Yas is TZS 1,000. Please enter TZS 1,000 or more, or use another mobile money network.",
+    "details": null
+  }
+}
+```
+
+TZS 1,000 exactly is accepted. Below TZS 200 on any other network, the
+code is the same and the message is `Minimum payment amount is TZS 200.`
+
+**What did not happen:** no collection, no transaction and no checkout
+order was created. No prompt was sent to the customer's phone, and no
+`collection_id` was returned. There is nothing to look up and nothing will
+arrive by webhook.
+
+**What your billing system must do:**
+
+1. **Show `error.message` to the customer as it is.** It is written for
+   them, names their network, and tells them both ways forward. Do not
+   replace it with a generic "Payment failed" or "Please wait".
+2. **Stop the loading state immediately.** This is a final answer, not a
+   pending one. Do not show "Waiting for approval…" or "Pending".
+3. **Do not poll.** There is no `collection_id`. Polling
+   `GET /v1/collections/{collection_id}` or a status endpoint for this
+   request will never return a result.
+4. **Do not retry automatically.** The same amount to the same number
+   will be refused every time. Only send a new request after the customer
+   changes the amount (at least TZS 1,000) or the number (another
+   network). Use a new `Idempotency-Key` for that new request.
+
+Branch on `error.code`, not on the HTTP status or the message text.
+`400` is also used for other request errors. The message is for display,
+and the code is what your code should check.
+
+```js
+if (!res.ok && body.error?.code === "AMOUNT_BELOW_OPERATOR_MINIMUM") {
+  setLoading(false);
+  showError(body.error.message); // display unchanged
+  return; // no polling, no retry
+}
+```
+
+Applies to `POST /v1/collections/wallet-push`,
+`POST /v1/collections/selcom-pesa` and the older
+`/v1/collections/ussd-push`, `/stk-push` and `/selcom-pesa-push`. It does
+**not** apply the Mixx by Yas minimum to `POST /v1/collections` (hosted
+payment page) or `POST /v1/collections/qr`. There the customer chooses
+their network when they pay, so only the TZS 200 minimum applies.
+
+> Sandbox keys (`sk_test_…`) run the same check and return the same
+> response, whatever `simulate_status` you send, so you can test your
+> handling of this error without a live key.
+
 ## Idempotency
 
 Retry with the **same `Idempotency-Key`** and you get the original result

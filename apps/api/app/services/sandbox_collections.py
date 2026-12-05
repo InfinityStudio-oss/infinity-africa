@@ -26,6 +26,7 @@ from decimal import Decimal
 
 from supabase import Client
 
+from app.core.payment_minimums import assert_amount_allowed
 from app.core.references import generate_reference
 from app.core.time import utc_now_iso
 from app.services.crud import insert_row
@@ -88,7 +89,28 @@ def execute_sandbox_collection(
     """Creates a `collections` row with its FINAL status set directly —
     defaults to "successful" (a sandbox integration test should work by
     default without needing to know a magic value first), or whatever
-    `simulate_status` asked for. No Selcom call, no transactions row."""
+    `simulate_status` asked for. No Selcom call, no transactions row.
+
+    Refuses an amount below the network minimum exactly as a live
+    request would, and at the same point - before anything is created.
+    Without this a sandbox push of TZS 500 to a Mixx by Yas number came
+    back 202 "successful", so an integrator could finish testing without
+    ever seeing AMOUNT_BELOW_OPERATOR_MINIMUM, then meet it for the first
+    time with a real customer.
+    """
+    # Same rule as live: a push is held to the customer's own network
+    # minimum; QR only to the baseline, because the payer chooses the
+    # network when they scan.
+    #
+    # The plain check, not assert_amount_allowed_recording: that audit
+    # record exists to help real customers and is counted per merchant
+    # (scripts/merchant_health.py). Sandbox refusals involve no customer
+    # and would only inflate those counts.
+    if external_method == "qr":
+        assert_amount_allowed(amount)
+    else:
+        assert_amount_allowed(amount, customer_phone=customer_phone)
+
     internal_status = _SIMULATE_TO_INTERNAL_STATUS.get(simulate_status or "successful", "successful")
     now = utc_now_iso()
     sandbox_reference = f"SANDBOX-{uuid.uuid4().hex[:12].upper()}"
