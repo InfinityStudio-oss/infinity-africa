@@ -2,8 +2,12 @@
 fact, writing to the append-only public.audit_logs table.
 """
 
+import json
 import logging
 import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from enum import Enum
 from typing import Any, Literal
 
 from supabase import Client
@@ -11,6 +15,39 @@ from supabase import Client
 from app.core.monitoring import capture_exception
 
 logger = logging.getLogger("infinity.audit")
+
+
+def _json_default(value: Any) -> Any:
+    """How a value the JSON encoder does not know is written into
+    audit_logs.metadata.
+
+    The insert goes over HTTP as JSON, so a datetime, UUID or Decimal in
+    metadata raised a TypeError at .execute() - and an audit write runs
+    AFTER the action it records. Super Admin "Confirm email" hit exactly
+    that: Supabase Auth had already confirmed the address, the screen
+    showed an error, and the override went unaudited. The test fake keeps
+    Python objects as they are, so the suite could not see it.
+
+    Fixed here rather than at each call site so the next caller that
+    passes a timestamp is correct by default.
+
+    Decimal becomes a string, never a float: these rows record money, and
+    a float would silently change the amount.
+    """
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, (uuid.UUID, Decimal)):
+        return str(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, (set, frozenset)):
+        return sorted(value, key=str)
+    # Last resort, so a record is never lost to its own description.
+    return str(value)
+
+
+def _json_safe(metadata: dict[str, Any]) -> dict[str, Any]:
+    return json.loads(json.dumps(metadata, default=_json_default))
 
 
 def write_audit_log(
@@ -26,7 +63,7 @@ def write_audit_log(
     ip_address: str | None = None,
     user_agent: str | None = None,
 ) -> None:
-    record_metadata = dict(metadata or {})
+    record_metadata = _json_safe(dict(metadata or {}))
     stored_actor_id = str(actor_id) if actor_id else None
 
     # audit_logs.actor_id is `references auth.users (id)`, and its own column

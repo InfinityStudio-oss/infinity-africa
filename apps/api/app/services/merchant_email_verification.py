@@ -33,6 +33,7 @@ records the address so the decision is reviewable afterwards.
 
 import logging
 import uuid
+from datetime import datetime
 
 from supabase import Client
 
@@ -56,13 +57,32 @@ def _auth_user(client: Client, user_id: str) -> dict:
     # supabase-py hands back an object here and a dict in the fake, so
     # read both the same way rather than branching at every call site.
     if isinstance(user, dict):
-        return user
+        raw = user
+    else:
+        raw = {
+            "id": getattr(user, "id", None),
+            "email": getattr(user, "email", None),
+            "email_confirmed_at": getattr(user, "email_confirmed_at", None),
+            "last_sign_in_at": getattr(user, "last_sign_in_at", None),
+        }
+    # The real supabase-py User carries these as datetime objects; the
+    # test fake carries strings. Normalise to ISO text here, once, so the
+    # values can go into an audit row's JSON metadata - a raw datetime
+    # there made the Confirm action fail with a TypeError at the insert,
+    # AFTER the address had already been confirmed in Supabase Auth.
     return {
-        "id": getattr(user, "id", None),
-        "email": getattr(user, "email", None),
-        "email_confirmed_at": getattr(user, "email_confirmed_at", None),
-        "last_sign_in_at": getattr(user, "last_sign_in_at", None),
+        **raw,
+        "email_confirmed_at": _iso(raw.get("email_confirmed_at")),
+        "last_sign_in_at": _iso(raw.get("last_sign_in_at")),
     }
+
+
+def _iso(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
 
 
 def verification_state(client: Client, merchant_id: uuid.UUID) -> dict:
