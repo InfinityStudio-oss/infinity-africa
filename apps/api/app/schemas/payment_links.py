@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.phone import validate_and_normalize_phone
+from app.schemas.collections_api import ManualUssdNextAction, NextActionType
 from app.schemas.enums import LEGACY_ALLOWED_PAYMENT_METHODS_DEFAULT, CollectionMethod
 
 
@@ -103,6 +104,13 @@ class PublicPaymentLinkResponse(BaseModel):
     status: str
     success_redirect_url: str | None = None
     failure_redirect_url: str | None = None
+    # True when a Mixx by Yas customer paying this link below TZS 1,000
+    # can be offered a payment token instead of being refused
+    # (app/services/manual_ussd.py). Says nothing about the customer's own
+    # network - the page still checks the number they enter. Sent up front
+    # so the page can render the alternative without first flashing the
+    # old "minimum is TZS 1,000" error.
+    manual_ussd_available: bool = False
 
 
 class PaymentLinkCollectRequest(BaseModel):
@@ -181,6 +189,11 @@ class PaymentLinkPayRequest(BaseModel):
 
     method: Literal["WALLET_PUSH", "SELCOM_PESA", "TANQR"]
     customer_phone: str | None = None
+    # Sent by a payment page that can display a token and USSD
+    # instructions. Browser-supplied, so it is only ever a statement of
+    # what the page can render - never authorisation: the route also has
+    # to be enabled for the merchant, and the payment has to qualify.
+    accepts_next_actions: list[NextActionType] = Field(default_factory=list, max_length=1)
 
     @field_validator("customer_phone")
     @classmethod
@@ -204,6 +217,8 @@ class PaymentLinkPayResponse(BaseModel):
     qr: str | None = None
     payment_token: str | None = None
     payment_gateway_url: str | None = None
+    # Present only when the payment took the manual-USSD route.
+    next_action: ManualUssdNextAction | None = None
 
 
 class PublicCollectionStatusResponse(BaseModel):

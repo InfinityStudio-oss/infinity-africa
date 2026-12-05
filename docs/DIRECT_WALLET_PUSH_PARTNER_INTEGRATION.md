@@ -129,6 +129,17 @@ later type into an "Already paid" screen. It is a lookup key, not proof of
 payment, and it is `null` on payments made before it was introduced. See
 [PAYMENT_RECOVERY_REFERENCE_PARTNER_GUIDE.md](PAYMENT_RECOVERY_REFERENCE_PARTNER_GUIDE.md).
 
+### Optional: Mixx by Yas below TZS 1,000 by USSD token
+
+Instead of the 400 below, a Mixx by Yas payment from TZS 200 to below
+TZS 1,000 can be paid by the customer entering a Selcom payment token over
+USSD. No push is sent. It applies only if you send
+`"accepts_next_actions": ["manual_ussd"]` and InfinityPay has enabled it
+for the merchant (off by default). The response then carries a
+`next_action`. See
+[MIXX_MANUAL_USSD_FALLBACK.md](MIXX_MANUAL_USSD_FALLBACK.md). Without the
+field, nothing below changes.
+
 ### Response — 400 Amount below the network minimum
 
 Some networks refuse small pushes. We check the amount against the

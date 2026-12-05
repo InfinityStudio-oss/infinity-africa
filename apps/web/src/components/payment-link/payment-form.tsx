@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 
-import { minimumAmountError } from "@infinity/shared";
+import { DEFAULT_MINIMUM, MIXX_BY_YAS_MINIMUM, MobileNetwork, detectNetwork, minimumAmountError } from "@infinity/shared";
 
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import type { PublicPaymentLink } from "@/lib/payment-links";
 
+import { type ManualUssdNextAction, ManualUssdPanel } from "./manual-ussd-panel";
 import { SelcomQrDisplay } from "./selcom-qr-display";
 import { StatusCard } from "./status-card";
 
@@ -22,6 +23,8 @@ interface PayResponseBody {
     qr: string | null;
     payment_token: string | null;
     payment_gateway_url: string | null;
+    /** Present when no push was sent and the customer pays by USSD token. */
+    next_action?: ManualUssdNextAction | null;
   };
   // `details` is only ever populated on a 422 (app/core/errors.py's
   // RequestValidationError handler) — the raw list of Pydantic field
@@ -67,6 +70,25 @@ const METHOD_LABEL: Record<PayMethod, string> = {
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 5 * 60 * 1000;
+// Dialling a USSD menu takes longer than approving a prompt, so the token
+// flow checks less often and for longer. Every check reads our own
+// database (the public status endpoint never calls the provider), and it
+// stops on its own: after the deadline only the customer's own button
+// checks again.
+const MANUAL_USSD_POLL_INTERVAL_MS = 10000;
+const MANUAL_USSD_POLL_TIMEOUT_MS = 15 * 60 * 1000;
+
+/** True when this payment can be paid by Mixx by Yas token instead of
+ * being refused: the merchant has the route (link.manual_ussd_available,
+ * decided by the server), the number is Mixx by Yas, and the amount sits
+ * between the shared floor and the Mixx push minimum. The server checks
+ * all of it again; this only decides what to show. */
+function mixxTokenFallback(link: PublicPaymentLink, phone: string): boolean {
+  if (!link.manual_ussd_available) return false;
+  const amount = Number(link.amount);
+  if (!Number.isFinite(amount) || amount < DEFAULT_MINIMUM || amount >= MIXX_BY_YAS_MINIMUM) return false;
+  return detectNetwork(phone) === MobileNetwork.MIXXBYYAS;
+}
 const REDIRECT_DELAY_MS = 2500;
 
 /**
@@ -80,9 +102,11 @@ const REDIRECT_DELAY_MS = 2500;
 export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentLink }) {
   const [method, setMethod] = useState<PayMethod | null>(null);
   const [phone, setPhone] = useState(link.customer_phone ?? "");
-  const [state, setState] = useState<"choose" | "phone_entry" | "submitting" | "awaiting_confirmation" | "success" | "failed">(
-    "choose",
-  );
+  const [state, setState] = useState<
+    "choose" | "phone_entry" | "submitting" | "awaiting_confirmation" | "manual_ussd" | "success" | "failed"
+  >("choose");
+  const [nextAction, setNextAction] = useState<ManualUssdNextAction | null>(null);
+  const [manualWaitingTooLong, setManualWaitingTooLong] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
@@ -150,6 +174,34 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
     // eslint-disable-next-line react-hooks/exhaustive-deps -- checkStatusOnce is stable in behavior across renders; re-running the effect only on state/collectionId/slug matches the original poll effect's own deps
   }, [state, collectionId, slug]);
 
+  useEffect(() => {
+    if (state !== "manual_ussd" || !collectionId) return;
+
+    const deadline = Date.now() + MANUAL_USSD_POLL_TIMEOUT_MS;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function poll() {
+      if (cancelled) return;
+      const result = await checkStatusOnce(collectionId as string);
+      if (result !== "pending" || cancelled) return;
+      if (Date.now() >= deadline) {
+        // Not a failure: the provider may still accept the token. Stop
+        // asking automatically and say so honestly.
+        setManualWaitingTooLong(true);
+        return;
+      }
+      timer = setTimeout(poll, MANUAL_USSD_POLL_INTERVAL_MS);
+    }
+
+    timer = setTimeout(poll, MANUAL_USSD_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- same reasoning as the poll effect above
+  }, [state, collectionId, slug]);
+
   async function handleManualRefresh() {
     if (!collectionId) return;
     setManualRefreshing(true);
@@ -180,6 +232,10 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
         body: JSON.stringify({
           method: chosenMethod,
           customer_phone: chosenPhone.trim() || null,
+          // This page can show a USSD token, so it says so. That is a
+          // statement of what the page can render, not permission: the
+          // server decides whether the route applies at all.
+          ...(chosenMethod === "WALLET_PUSH" ? { accepts_next_actions: ["manual_ussd"] } : {}),
         }),
       });
       const body: PayResponseBody = await response.json();
@@ -195,6 +251,14 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
       if (body.data.status === "failed") {
         setState("failed");
         setErrorMessage(body.data.message);
+        return;
+      }
+
+      if (body.data.next_action?.type === "manual_ussd") {
+        setCollectionId(body.data.collection_id);
+        setNextAction(body.data.next_action);
+        setManualWaitingTooLong(false);
+        setState("manual_ussd");
         return;
       }
 
@@ -219,7 +283,10 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
     // field doesn't flip the UI back to the chooser mid-entry.
     if (chosenMethod === "TANQR") {
       submitPay(chosenMethod, "");
-    } else if (phone.trim() && !minimumAmountError(link.amount, phone)) {
+    } else if (
+      phone.trim() &&
+      (!minimumAmountError(link.amount, phone) || (chosenMethod === "WALLET_PUSH" && mixxTokenFallback(link, phone)))
+    ) {
       submitPay(chosenMethod, phone);
     } else {
       // Either no number yet, or the one on file cannot pay this amount
@@ -235,7 +302,7 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
     // Belt and braces with the disabled button: a form can still be
     // submitted by keyboard while the button is disabled in some
     // browsers, and this must not reach the API.
-    if (minimumAmountError(link.amount, phone)) return;
+    if (minimumAmountError(link.amount, phone) && !(method === "WALLET_PUSH" && mixxTokenFallback(link, phone))) return;
     submitPay(method, phone);
   }
 
@@ -249,6 +316,8 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
     setCollectionId(null);
     setQr(null);
     setPaymentToken(null);
+    setNextAction(null);
+    setManualWaitingTooLong(false);
     setMethod(null);
     setState("choose");
   }
@@ -299,6 +368,20 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
           {manualRefreshing ? "Checking…" : "Refresh status"}
         </button>
       </StatusCard>
+    );
+  }
+
+  if (state === "manual_ussd" && nextAction) {
+    return (
+      <ManualUssdPanel
+        action={nextAction}
+        amount={link.amount}
+        currency={link.currency}
+        checking={manualRefreshing}
+        waitingTooLong={manualWaitingTooLong}
+        onCheckStatus={handleManualRefresh}
+        onChooseAnother={handleRetry}
+      />
     );
   }
 
@@ -358,7 +441,10 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
   // watching a prompt that was never going to arrive. Null until the
   // number is complete enough to name a network — warning someone
   // mid-entry is noise. The API enforces the same rule regardless.
-  const minimumError = minimumAmountError(link.amount, phone);
+  // ...except where this payment can be paid by Mixx by Yas token
+  // instead: then the customer is offered that, not refused.
+  const tokenFallback = method === "WALLET_PUSH" && mixxTokenFallback(link, phone);
+  const minimumError = tokenFallback ? null : minimumAmountError(link.amount, phone);
 
   return (
     <div>
@@ -403,12 +489,29 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
                 {minimumError}
               </p>
             )}
+            {tokenFallback && (
+              <div className="mt-3 rounded border border-outline-variant bg-accent px-3 py-2.5 text-sm text-on-surface">
+                <p className="font-semibold">Lipa kwa Mixx by Yas</p>
+                <p lang="sw" className="mt-1 text-xs">
+                  Kwa malipo ya chini ya TZS 1,000, tumia token badala ya ombi la push.
+                </p>
+                <p className="mt-0.5 text-xs text-on-surface-variant">
+                  Below TZS 1,000 Mixx by Yas pays by token instead of a push prompt. Your amount stays the same.
+                </p>
+              </div>
+            )}
             <button
               type="submit"
               disabled={!phone.trim() || Boolean(minimumError)}
               className="mt-4 w-full rounded bg-primary-container px-4 py-3 text-sm font-semibold text-on-primary shadow-sm transition-colors hover:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {method === "SELCOM_PESA" ? "Send Selcom Pesa prompt" : method ? METHOD_LABEL[method] : "Continue"}
+              {tokenFallback
+                ? "Pata token ya malipo · Get payment token"
+                : method === "SELCOM_PESA"
+                  ? "Send Selcom Pesa prompt"
+                  : method
+                    ? METHOD_LABEL[method]
+                    : "Continue"}
             </button>
             <button
               type="button"

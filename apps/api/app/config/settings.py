@@ -459,6 +459,30 @@ class Settings(BaseSettings):
     # limit has been confirmed, and nothing is truncated either way.
     selcom_checkout_remarks_max_length: int = 0
 
+    # Mixx by Yas manual-USSD fallback (app/services/manual_ussd.py).
+    #
+    # Mixx by Yas refuses a mobile money push below TZS 1,000. With this
+    # on, an eligible payment between the baseline minimum (TZS 200) and
+    # TZS 1,000 gets a Selcom Checkout order and its real payment_token
+    # instead, and the customer pays by dialling the shortcode - no push
+    # is ever sent. Only a caller that asks for it (accepts_next_actions:
+    # ["manual_ussd"]) is offered it; everyone else keeps the existing
+    # AMOUNT_BELOW_OPERATOR_MINIMUM 400.
+    #
+    # Off by default, and needs BOTH switches: the flag, and the merchant
+    # on the allowlist. That is what lets it be turned on for one merchant
+    # at a time. The allowlist is comma-separated merchant UUIDs; "*" means
+    # every merchant and should not be used until the flow is proven.
+    #
+    # Production enablement requires the exact token, shortcode and
+    # callback flow to have been validated with Selcom first. Successful
+    # small payments elsewhere are not proof for every token or amount.
+    mixx_manual_ussd_enabled: bool = False
+    mixx_manual_ussd_merchant_ids: str = ""
+    # What the customer dials. Supplied by the platform owner; shown
+    # verbatim, never with menu numbers appended.
+    mixx_manual_ussd_shortcode: str = "*150*50*1#"
+
     # Confirmed 2026-08-27 against 5 real deliveries: Selcom's Checkout
     # webhook sends no signature at all, so POST /v1/webhooks/selcom/checkout
     # fails closed on every production delivery by design (see
@@ -895,6 +919,19 @@ class Settings(BaseSettings):
             if number and number not in seen:
                 seen.append(number)
         return seen
+
+    def mixx_manual_ussd_allowed_for(self, merchant_id: object) -> bool:
+        """Both switches on, and this merchant on the allowlist.
+
+        Compared as lower-cased text so a UUID object and its string form
+        agree. An empty allowlist allows nobody, even with the flag on."""
+        if not self.mixx_manual_ussd_enabled:
+            return False
+        entries = {part.strip().lower() for part in (self.mixx_manual_ussd_merchant_ids or "").split(",")}
+        entries.discard("")
+        if "*" in entries:
+            return True
+        return str(merchant_id).strip().lower() in entries
 
     @property
     def ceo_emails(self) -> list[str]:

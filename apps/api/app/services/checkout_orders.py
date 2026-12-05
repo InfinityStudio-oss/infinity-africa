@@ -23,6 +23,7 @@ from decimal import Decimal
 from supabase import Client
 
 from app.config import get_settings
+from app.core.errors import ConflictError
 from app.core.payment_minimums import assert_amount_allowed
 from app.core.references import generate_reference
 from app.core.time import utc_now_iso
@@ -50,6 +51,29 @@ logger = logging.getLogger("infinity.checkout_orders")
 # checkout_orders.provider_reference.
 _UNIQUE_VIOLATION = "23505"
 _PROVIDER_REFERENCE_INDEX = "checkout_orders_provider_reference_key"
+# 20261206090000_checkout_orders_manual_ussd_route.sql: at most one open
+# manual-USSD order per payment link.
+_OPEN_MANUAL_USSD_INDEX = "checkout_orders_one_open_manual_ussd_per_link"
+
+
+class ManualUssdOrderInProgressError(ConflictError):
+    """Another request for this payment link is already preparing, or
+    holds, its manual-USSD order. Raised from the `preparing` insert, so
+    Selcom was never called for this request."""
+
+    code = "payment_already_in_progress"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "A payment for this link is already being prepared. "
+            "Please wait a moment, then check its status or try again."
+        )
+
+
+def _is_open_manual_ussd_clash(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    message = str(getattr(exc, "message", "") or exc)
+    return code == _UNIQUE_VIOLATION and _OPEN_MANUAL_USSD_INDEX in message
 
 
 def _is_duplicate_provider_reference(exc: Exception) -> bool:
@@ -120,6 +144,7 @@ async def create_checkout_order_minimal(
     merchant_remarks: str | None = None,
     payment_link_id: uuid.UUID | None = None,
     merchant_reference: str | None = None,
+    payment_route: str | None = None,
 ) -> dict:
     """Creates one Selcom Checkout order, in three durable steps:
 
@@ -165,30 +190,38 @@ async def create_checkout_order_minimal(
         max_length=settings.selcom_checkout_remarks_max_length,
     )
 
-    prepared = insert_row(
-        client,
-        "checkout_orders",
-        {
-            "merchant_id": str(merchant_id),
-            "payment_link_id": str(payment_link_id) if payment_link_id else None,
-            "order_id": order_id,
-            "recovery_reference": recovery_reference,
-            "merchant_reference": merchant_reference,
-            "buyer_email": buyer_email,
-            "buyer_name": buyer_name,
-            "buyer_phone": buyer_phone,
-            "amount": str(amount),
-            "currency": currency,
-            # What is actually transmitted, so the row is a true record of
-            # the signed request.
-            "buyer_remarks": sent_buyer_remarks,
-            "merchant_remarks": sent_merchant_remarks,
-            "no_of_items": no_of_items,
-            "status": "preparing",
-            "provider": "selcom",
-            "initiated_at": utc_now_iso(),
-        },
-    )
+    row = {
+        "merchant_id": str(merchant_id),
+        "payment_link_id": str(payment_link_id) if payment_link_id else None,
+        "order_id": order_id,
+        "recovery_reference": recovery_reference,
+        "merchant_reference": merchant_reference,
+        "buyer_email": buyer_email,
+        "buyer_name": buyer_name,
+        "buyer_phone": buyer_phone,
+        "amount": str(amount),
+        "currency": currency,
+        # What is actually transmitted, so the row is a true record of
+        # the signed request.
+        "buyer_remarks": sent_buyer_remarks,
+        "merchant_remarks": sent_merchant_remarks,
+        "no_of_items": no_of_items,
+        "status": "preparing",
+        "provider": "selcom",
+        "initiated_at": utc_now_iso(),
+    }
+    # Only written when set, so every other route's insert is unchanged.
+    if payment_route is not None:
+        row["payment_route"] = payment_route
+    try:
+        prepared = insert_row(client, "checkout_orders", row)
+    except Exception as exc:
+        # Lost the race for this payment link's one open manual-USSD
+        # order. Nothing has reached Selcom; the winner's order is the one
+        # the customer gets.
+        if _is_open_manual_ussd_clash(exc):
+            raise ManualUssdOrderInProgressError() from exc
+        raise
 
     # Step 2.
     try:
