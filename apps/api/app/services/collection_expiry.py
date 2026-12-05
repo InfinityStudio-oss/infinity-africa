@@ -186,11 +186,79 @@ def _mark_expired(client: Client, collection: dict) -> None:
     )
 
 
+# Collection statuses that mean the money for an order has already been
+# accounted for on some collection: settled, held for review, or settled
+# and then reversed. Any of these on another collection sharing the order
+# means this one must not be settled for the same payment.
+_SETTLED_STATUSES = ("successful", "pending_review", "reversed")
+
+
+def _selcom_order_for(client: Client, collection: dict) -> dict | None:
+    """The checkout order behind a collection, or None.
+
+    collections.checkout_order_id is OUR row id. Selcom only knows the
+    order by checkout_orders.order_id (the "ORD-..." value we sent it), so
+    that is what has to be asked about. This sweep used to send the row
+    id, which Selcom has never heard of, so it could never find a late
+    payment on any route."""
+    checkout_order_id = collection.get("checkout_order_id")
+    if not checkout_order_id:
+        return None
+    try:
+        order = get_by_id(client, "checkout_orders", uuid.UUID(str(checkout_order_id)))
+    except ValueError:
+        return None
+    if not order or not order.get("order_id"):
+        return None
+    return order
+
+
+def _paid_through_another_collection(client: Client, collection: dict, order: dict) -> bool:
+    """True when this order's payment already belongs to a different
+    collection.
+
+    One Selcom order can sit behind more than one collection: a payment
+    page reuses an open order for a retry after an earlier attempt
+    expired. If the order was then paid through the newer attempt, asking
+    Selcom about the order from the older, expired one gets "COMPLETED"
+    as well. Reopening it would settle the same money twice. So an order
+    already completed here, or any other collection on it that is already
+    settled, ends the question for this one."""
+    if order.get("status") == "completed":
+        return True
+    others = (
+        client.table("collections")
+        .select("id")
+        .eq("checkout_order_id", str(order["id"]))
+        .neq("id", str(collection["id"]))
+        .in_("status", list(_SETTLED_STATUSES))
+        .execute()
+        .data
+        or []
+    )
+    return bool(others)
+
+
+def _past_grace_window(failed_at: str | datetime, *, grace_hours: int) -> str:
+    """A next_check_at the candidate query can never select again: just
+    beyond this row's own grace window, so it ages out of the sweep."""
+    failed = (
+        failed_at
+        if isinstance(failed_at, datetime)
+        else datetime.fromisoformat(str(failed_at).replace("Z", "+00:00"))
+    )
+    return (failed + timedelta(hours=grace_hours, minutes=1)).isoformat()
+
+
 async def _provider_now_reports_paid(collection: dict) -> bool:
     """Read-only. Nothing is written until we know the answer, so a
     collection is never briefly reopened on the strength of a call that
-    then fails."""
-    order_id = collection.get("checkout_order_id")
+    then fails.
+
+    `collection["selcom_order_id"]` is the order id Selcom knows
+    (checkout_orders.order_id), put there by the caller from
+    _selcom_order_for. Without it there is nothing to ask about."""
+    order_id = collection.get("selcom_order_id")
     if not order_id:
         return False
     checkout_client = SelcomCheckoutHTTPClient(credentials=get_selcom_checkout_credentials())
@@ -309,7 +377,24 @@ async def _recover_late_payments(
     for row in candidates:
         collection_id = uuid.UUID(row["id"])
         try:
-            if not await _provider_now_reports_paid(row):
+            order = _selcom_order_for(client, row)
+            if order is not None and _paid_through_another_collection(client, row, order):
+                # The payment is already someone else's. Asking again could
+                # only ever lead to settling it twice, so stop asking.
+                logger.info(
+                    "collection_expiry_recheck_skipped_paid_elsewhere collection_id=%s merchant_id=%s",
+                    collection_id,
+                    row.get("merchant_id"),
+                )
+                update_row(
+                    client,
+                    "collections",
+                    collection_id,
+                    {"next_check_at": _past_grace_window(row["failed_at"], grace_hours=grace_hours)},
+                )
+                continue
+            asked = {**row, "selcom_order_id": order["order_id"]} if order is not None else row
+            if not await _provider_now_reports_paid(asked):
                 # Schedule the next question before moving on. This write
                 # is the whole fix: an unpaid answer used to leave the row
                 # untouched, so it stayed at the head of the queue and the

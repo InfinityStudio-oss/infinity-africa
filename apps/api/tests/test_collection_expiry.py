@@ -387,3 +387,150 @@ def test_closing_an_unresolvable_push_does_not_rewrite_provider_fields(fake_clie
         _sweep(fake_client)
 
     assert _row(fake_client, collection["id"]).get("provider_reference") == before
+
+
+# --- asking Selcom about the right order ------------------------------------
+#
+# The sweep used to send collections.checkout_order_id - our own row id -
+# to Selcom's order-status call. Selcom only knows the "ORD-..." order_id
+# we created the order with, so the late-payment recheck could never find
+# a payment on any route. These tests run the real _provider_now_reports_paid
+# against a fake Selcom client, so the id that would go over the wire is
+# what gets asserted.
+
+
+def _fake_selcom_status(monkeypatch, *, payment_status="COMPLETED"):
+    import app.services.collection_expiry as expiry_module
+    from app.services.selcom_checkout.parsing import parse_order_status_response
+
+    asked_about = []
+
+    class _FakeStatusClient:
+        async def get_order_status(self, *, order_id):
+            asked_about.append(order_id)
+            return parse_order_status_response(
+                {
+                    "reference": "S-TEST",
+                    "resultcode": "000",
+                    "result": "SUCCESS",
+                    "message": "OK",
+                    "data": [{"order_id": order_id, "payment_status": payment_status}],
+                }
+            )
+
+    monkeypatch.setattr(expiry_module, "SelcomCheckoutHTTPClient", lambda **kwargs: _FakeStatusClient())
+    monkeypatch.setattr(expiry_module, "get_selcom_checkout_credentials", lambda: None)
+    return asked_about
+
+
+def _order_row(fake_client, checkout_order_id):
+    return next(r for r in fake_client.table("checkout_orders")._table.rows if r["id"] == str(checkout_order_id))
+
+
+def _expired_and_due(fake_client, monkeypatch):
+    collection, ctx = _seed_pending_collection(fake_client, monkeypatch)
+    _age(fake_client, collection, minutes=90)
+    with patch(_REFRESH, return_value={"status": "processing"}):
+        _sweep(fake_client)
+    assert _row(fake_client, collection["id"])["status"] == "failed"
+    _backdate_failure(fake_client, collection, minutes=60)
+    return collection, ctx
+
+
+def test_the_recheck_asks_selcom_about_its_order_id_not_our_row_id(fake_client, monkeypatch):
+    collection, _ctx = _expired_and_due(fake_client, monkeypatch)
+    row = _row(fake_client, collection["id"])
+    order = _order_row(fake_client, row["checkout_order_id"])
+    asked_about = _fake_selcom_status(monkeypatch, payment_status="PENDING")
+
+    with patch(_REFRESH) as refresh:
+        summary = _sweep(fake_client)
+
+    assert asked_about == [order["order_id"]]
+    assert asked_about[0] != row["checkout_order_id"]
+    refresh.assert_not_called()
+    assert summary["recovered"] == 0
+    assert _row(fake_client, collection["id"])["status"] == "failed"
+
+
+def test_a_late_payment_selcom_reports_is_recovered_end_to_end(fake_client, monkeypatch):
+    """Nothing patched between the sweep and the Selcom client: the only
+    way this recovers is if the real order_id reached get_order_status."""
+    collection, _ctx = _expired_and_due(fake_client, monkeypatch)
+    order = _order_row(fake_client, _row(fake_client, collection["id"])["checkout_order_id"])
+    asked_about = _fake_selcom_status(monkeypatch, payment_status="COMPLETED")
+
+    status_when_settled = []
+
+    def _settles_it(client, *, collection_id):
+        status_when_settled.append(_row(client, collection_id)["status"])
+        _row(client, collection_id)["status"] = "successful"
+        return {"status": "successful"}
+
+    with patch(_REFRESH, side_effect=_settles_it):
+        summary = _sweep(fake_client)
+
+    assert asked_about == [order["order_id"]]
+    assert summary["recovered"] == 1
+    assert status_when_settled == ["processing"]
+
+
+def test_an_order_already_paid_through_another_collection_is_not_settled_twice(fake_client, monkeypatch):
+    """A payment page can reuse an open order for a retry. If the retry was
+    paid, Selcom says COMPLETED for the order whichever collection asks -
+    so the older, expired one must not be reopened on that answer."""
+    collection, _ctx = _expired_and_due(fake_client, monkeypatch)
+    row = _row(fake_client, collection["id"])
+    fake_client.seed(
+        "collections",
+        {
+            "merchant_id": row["merchant_id"],
+            "checkout_order_id": row["checkout_order_id"],
+            "status": "successful",
+            "amount": row.get("amount"),
+            "currency": row.get("currency", "TZS"),
+        },
+    )
+    asked_about = _fake_selcom_status(monkeypatch, payment_status="COMPLETED")
+
+    with patch(_REFRESH) as refresh:
+        summary = _sweep(fake_client)
+
+    assert asked_about == [], "no reason to ask Selcom about money already accounted for"
+    refresh.assert_not_called()
+    assert summary["recovered"] == 0
+    assert _row(fake_client, collection["id"])["status"] == "failed"
+
+    # And it leaves the queue for good rather than being re-examined every sweep.
+    parked = datetime.fromisoformat(_row(fake_client, collection["id"])["next_check_at"])
+    failed = datetime.fromisoformat(_row(fake_client, collection["id"])["failed_at"])
+    assert parked > failed + timedelta(hours=24)
+
+
+def test_an_order_marked_completed_is_not_reopened(fake_client, monkeypatch):
+    collection, _ctx = _expired_and_due(fake_client, monkeypatch)
+    _order_row(fake_client, _row(fake_client, collection["id"])["checkout_order_id"])["status"] = "completed"
+    asked_about = _fake_selcom_status(monkeypatch, payment_status="COMPLETED")
+
+    with patch(_REFRESH) as refresh:
+        summary = _sweep(fake_client)
+
+    assert asked_about == []
+    refresh.assert_not_called()
+    assert summary["recovered"] == 0
+    assert _row(fake_client, collection["id"])["status"] == "failed"
+
+
+def test_a_collection_whose_order_is_missing_is_not_asked_about(fake_client, monkeypatch):
+    collection, _ctx = _expired_and_due(fake_client, monkeypatch)
+    _row(fake_client, collection["id"])["checkout_order_id"] = str(uuid.uuid4())
+    asked_about = _fake_selcom_status(monkeypatch)
+
+    with patch(_REFRESH) as refresh:
+        summary = _sweep(fake_client)
+
+    assert asked_about == []
+    refresh.assert_not_called()
+    assert summary["recovered"] == 0
+    assert summary["errors"] == 0
+    assert _row(fake_client, collection["id"])["status"] == "failed"
