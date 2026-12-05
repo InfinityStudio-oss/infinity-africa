@@ -64,7 +64,7 @@ It does **not** replace any identifier you already use:
 | Every `collection.*` webhook (live and sandbox) | `recovery_reference` |
 | The customer's receipt page and receipt email | "Payment reference / Kumbukumbu ya malipo" |
 | Merchant portal → transaction detail | "Customer payment reference" |
-| Customer SMS from Selcom | **Not yet.** See section 7 |
+| Customer SMS from Selcom | The **Remarks** line. Confirmed on M-Pesa; see section 7 |
 
 ---
 
@@ -182,6 +182,24 @@ Never show customer information that came back from a lookup.
 
 Use the same message for "invalid format" and "not found", so the
 portal doesn't reveal which references exist.
+
+### Ask for the phone number only
+
+When a customer buys a package, ask only for the mobile money number that
+will pay. **Do not ask for an email address.** InfinityPay's push
+endpoints (`wallet-push`, `selcom-pesa`) take a phone number and have no
+email field. The receipt, the payment SMS and this recovery flow all work
+without one, and an email box is an extra step on a small phone screen.
+
+Send the number as the customer types it. These are all accepted:
+`0747730270`, `747730270`, `255747730270`, `+255 747 730 270`. Spaces,
+dashes and brackets are ignored.
+
+| Element | English | Swahili |
+|---|---|---|
+| Field label | Mobile money number | Namba ya simu ya kulipia |
+| Field hint | The number that will pay, e.g. 0747 730 270 | Namba itakayolipa, mfano 0747 730 270 |
+| Invalid number | Enter a valid Tanzanian phone number. | Weka namba sahihi ya simu ya Tanzania. |
 
 ---
 
@@ -332,16 +350,44 @@ unchanged.
 
 ---
 
-## 7. The reference in the customer's SMS (not live yet)
+## 7. The reference in the customer's SMS
 
-Selcom has said a reference can appear in the "Remark" line of the
-payment SMS. Which request field carries it (`buyer_remarks`,
-`merchant_remarks`, or both) has **not yet been confirmed** in writing.
-Until it is, InfinityPay sends no reference in either field.
+The reference is printed in the **Remarks** line of the payment SMS the
+customer receives from Selcom:
 
-When it is enabled, the customer may see the reference in their SMS as
-well as on their receipt. Don't depend on the SMS: a request Selcom
-accepts is not proof that an SMS was delivered.
+```
+Selcom Pay
+<BUSINESS NAME>
+Merchant# 12345678
+TZS 400.00
+TransID AB1CD2EF3G
+Ref 1234567890
+Channel Vodacom M-pesa
+...
+---
+Remarks
+H4K7N2Q9TW
+```
+
+The value under **Remarks** is the payment reference. It is the same code
+shown on the receipt, and the one the customer types after tapping
+"Already paid". Do not confuse it with `TransID` or `Ref`: those are
+Selcom's own numbers and are not accepted by the recovery lookup.
+
+What has been checked: a live Vodacom M-Pesa payment, with the reference
+on the receipt matching the SMS. Airtel Money, Mixx by Yas and HaloPesa
+have not been checked yet.
+
+Customers can use the reference from either the SMS or the receipt. Don't
+depend on the SMS alone: a request Selcom accepts is not proof that an
+SMS was delivered, and a customer can delete it. Your support process
+should still be able to find a payment by its time and amount.
+
+Suggested field hint, once you mention the SMS:
+
+| English | Swahili |
+|---|---|
+| The 10-character code under "Remarks" in your payment SMS, or on your receipt | Namba ya herufi 10 chini ya "Remarks" kwenye SMS ya malipo, au kwenye risiti yako |
 
 ---
 

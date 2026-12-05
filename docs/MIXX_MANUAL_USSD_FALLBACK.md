@@ -169,6 +169,11 @@ seconds is plenty.
 
 ## 4. What your captive portal shows
 
+Ask the customer only for their Mixx by Yas phone number. Do not ask for
+an email address: the request has no email field and nothing here needs
+one. See "Ask for the phone number only" in
+PAYMENT_RECOVERY_REFERENCE_PARTNER_GUIDE.md.
+
 | Element | Swahili | English |
 |---|---|---|
 | Title | Lipa kwa Mixx by Yas | Pay with Mixx by Yas |
