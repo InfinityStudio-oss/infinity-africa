@@ -32,12 +32,21 @@ stored (see app/services/checkout_orders.py — never regenerated,
 never altered).
 """
 
+from collections.abc import Iterable
+from decimal import Decimal
 from typing import Literal
 
 from supabase import Client
 
 from app.core.phone import normalize_tz_phone
 from app.services.dynamic_qr import execute_dynamic_qr_for_payment_link
+from app.services.manual_ussd import (
+    PUBLIC_PENDING_MESSAGE as MANUAL_USSD_PENDING_MESSAGE,
+)
+from app.services.manual_ussd import (
+    execute_manual_ussd_for_payment_link,
+    manual_ussd_eligible,
+)
 from app.services.selcompesa_push import execute_selcompesa_push_for_payment_link
 from app.services.wallet_push import execute_wallet_push_for_payment_link
 
@@ -55,6 +64,7 @@ async def initiate_collection_payment(
     payment_link: dict,
     method: CollectionPaymentMethod,
     customer_phone: str | None = None,
+    accepts_next_actions: Iterable[str] | None = None,
 ) -> dict:
     """Dispatches to the method-specific initiation function and
     normalizes the result. `customer_phone` is required (and normalized
@@ -66,6 +76,43 @@ async def initiate_collection_payment(
         if not customer_phone:
             raise ValueError(f"{method} requires customer_phone")
         buyer_phone = normalize_tz_phone(customer_phone)
+
+        # Mixx by Yas below TZS 1,000, for a page that can show a token:
+        # no push at all. Checked before the push path so that path's own
+        # minimum check is untouched for everyone else.
+        if method == "WALLET_PUSH" and manual_ussd_eligible(
+            merchant_id=payment_link["merchant_id"],
+            amount=Decimal(str(payment_link["amount"])),
+            currency=payment_link.get("currency"),
+            customer_phone=buyer_phone,
+            accepts_next_actions=accepts_next_actions,
+        ):
+            collection = await execute_manual_ussd_for_payment_link(
+                client, payment_link=payment_link, buyer_phone=buyer_phone
+            )
+            if collection["status"] == "successful":
+                payment_status, message = "completed", "Payment completed successfully."
+            elif collection["status"] == "processing":
+                # With or without a token to show: an attempt whose order
+                # has just been paid is still processing until the
+                # callback lands, and must not read as a failure.
+                payment_status, message = "pending", MANUAL_USSD_PENDING_MESSAGE
+            else:
+                payment_status = "failed"
+                message = (
+                    collection.get("failure_reason_message")
+                    or "We couldn't get a payment token right now. Please choose another method."
+                )
+            return {
+                "collection_id": collection["id"],
+                "method": method,
+                "status": payment_status,
+                "message": message,
+                "qr": None,
+                "payment_token": None,
+                "payment_gateway_url": None,
+                "next_action": collection.get("next_action") if payment_status == "pending" else None,
+            }
 
         if method == "WALLET_PUSH":
             collection = await execute_wallet_push_for_payment_link(

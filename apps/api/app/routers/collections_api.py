@@ -45,6 +45,7 @@ from app.schemas.collections_api import (
     CollectionQrCreateResponse,
     CollectionRecoveryLookupResponse,
     CollectionStatusResponse,
+    CollectionWalletPushCreateRequest,
 )
 from app.schemas.common import APIResponse
 from app.schemas.enums import UserRole
@@ -58,6 +59,14 @@ from app.services.collections_api import (
 from app.services.crud import insert_row
 from app.services.dynamic_qr import execute_qr_collection
 from app.services.idempotency import run_idempotent
+from app.services.manual_ussd import (
+    MESSAGE as MANUAL_USSD_MESSAGE,
+)
+from app.services.manual_ussd import (
+    execute_manual_ussd_collection,
+    manual_ussd_eligible,
+    next_action_for_collection,
+)
 from app.services.payment_links import build_public_url, generate_public_slug
 from app.services.sandbox_collections import execute_sandbox_collection
 from app.services.selcompesa_push import execute_selcompesa_push_collection
@@ -155,8 +164,26 @@ def _enforce_caller_create_limit(caller: AuthenticatedCaller) -> None:
     )
 
 
-def _status_response(row: dict) -> CollectionStatusResponse:
+def _wallet_push_idempotency_payload(payload: CollectionWalletPushCreateRequest) -> dict:
+    """The request as hashed for Idempotency-Key matching.
+
+    The opt-in is part of the request - the same key sent once with it and
+    once without gets the existing conflict. But an empty opt-in is left
+    out, so every request that does not use it hashes exactly as it did
+    before this field existed, and a key reused across the deploy still
+    replays instead of conflicting."""
+    dumped = payload.model_dump(mode="json")
+    if not dumped.get("accepts_next_actions"):
+        dumped.pop("accepts_next_actions", None)
+    return dumped
+
+
+def _status_response(row: dict, client=None) -> CollectionStatusResponse:
+    # Read from our own stored order, never from Selcom: a status poll
+    # must not cost a provider call. None for every non-manual collection.
+    next_action = next_action_for_collection(client, row) if client is not None else None
     return CollectionStatusResponse(
+        next_action=next_action,
         collection_id=uuid.UUID(row["id"]),
         reference=row.get("merchant_reference"),
         recovery_reference=row.get("recovery_reference"),
@@ -252,7 +279,7 @@ async def create_collection(
     "/wallet-push", response_model=APIResponse[CollectionPushCreateResponse], status_code=status.HTTP_202_ACCEPTED
 )
 async def create_wallet_push_collection(
-    payload: CollectionPushCreateRequest,
+    payload: CollectionWalletPushCreateRequest,
     caller: Annotated[AuthenticatedCaller, Depends(get_authenticated_caller)],
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     _rate_limit: Annotated[
@@ -265,7 +292,14 @@ async def create_wallet_push_collection(
     `202`/`"processing"` response means the prompt was sent, **not**
     that payment succeeded — never mark an order paid from this
     response; poll GET /v1/collections/{collection_id} or wait for the
-    `collection.successful` webhook."""
+    `collection.successful` webhook.
+
+    Opt-in: `accepts_next_actions: ["manual_ussd"]`. For a Mixx by Yas
+    number paying from TZS 200 to below TZS 1,000, where the route is
+    enabled for this merchant, no push is sent: the response is
+    `processing` with a `next_action` carrying Selcom's payment token and
+    the USSD shortcode (app/services/manual_ussd.py). Without the opt-in,
+    or for any other payment, behaviour is exactly as before."""
     require_collections_enabled()
     merchant_id = _resolve_merchant_id(caller, payload.merchant_id)
     authorize_merchant_action(caller, merchant_id, *_DASHBOARD_ROLES)
@@ -275,6 +309,43 @@ async def create_wallet_push_collection(
     client = get_supabase_admin()
 
     async def _handler() -> tuple[int, dict]:
+        # Branches before the push path, so the push path's own minimum
+        # check is untouched. Live keys only: the sandbox simulates
+        # outcomes and has no Selcom order to take a real token from.
+        if not _is_sandbox_key(caller) and manual_ussd_eligible(
+            merchant_id=merchant_id,
+            amount=payload.amount,
+            currency=payload.currency,
+            customer_phone=payload.phone,
+            accepts_next_actions=payload.accepts_next_actions,
+        ):
+            collection = await execute_manual_ussd_collection(
+                client,
+                merchant_id=merchant_id,
+                amount=payload.amount,
+                currency=payload.currency,
+                customer_phone=payload.phone,
+                customer_name=payload.customer_name,
+                merchant_reference=payload.reference,
+                source="API_WALLET_PUSH",
+                api_key_id=caller.actor_id if caller.actor_type == "api_key" else None,
+            )
+            body = {
+                "collection_id": collection["id"],
+                "reference": collection.get("merchant_reference"),
+                "recovery_reference": collection.get("recovery_reference"),
+                "status": to_external_status(collection["status"]),
+                "message": (
+                    MANUAL_USSD_MESSAGE
+                    if collection.get("next_action")
+                    else _push_message(collection, pending_message=MANUAL_USSD_MESSAGE)
+                ),
+                "amount": str(collection["amount"]),
+                "currency": collection["currency"],
+                "next_action": collection.get("next_action"),
+            }
+            return status.HTTP_202_ACCEPTED, body
+
         if _is_sandbox_key(caller):
             collection = execute_sandbox_collection(
                 client,
@@ -318,7 +389,7 @@ async def create_wallet_push_collection(
         merchant_id=merchant_id,
         endpoint="POST /v1/collections/wallet-push",
         idempotency_key=idempotency_key,
-        request_payload=payload.model_dump(mode="json"),
+        request_payload=_wallet_push_idempotency_payload(payload),
         handler=_handler,
     )
     return APIResponse(data=CollectionPushCreateResponse(**body))
@@ -632,7 +703,7 @@ def get_collection_status(
         # or vice versa. Treated as not-found, same as a cross-merchant
         # lookup, rather than 403 (never confirm the id exists at all).
         raise NotFoundError("Collection not found")
-    return APIResponse(data=_status_response(row))
+    return APIResponse(data=_status_response(row, client))
 
 
 @router.post("/{collection_id}/refresh-status", response_model=APIResponse[CollectionStatusResponse])
@@ -662,12 +733,12 @@ async def refresh_collection_status(
         raise NotFoundError("Collection not found")
 
     if not row.get("checkout_order_id"):
-        return APIResponse(data=_status_response(row))
+        return APIResponse(data=_status_response(row, client))
 
     try:
         resolved = await refresh_checkout_collection_status(client, collection_id=uuid.UUID(row["id"]))
     except ConflictError:
-        return APIResponse(data=_status_response(row))
+        return APIResponse(data=_status_response(row, client))
 
     write_audit_log(
         client,
@@ -679,4 +750,4 @@ async def refresh_collection_status(
         resource_id=uuid.UUID(row["id"]),
         metadata={"status": resolved["status"]},
     )
-    return APIResponse(data=_status_response(resolved))
+    return APIResponse(data=_status_response(resolved, client))

@@ -120,7 +120,13 @@ describe("PaymentForm", () => {
     expect(String(url)).toContain("/public/payment-links/test-slug/pay");
     expect(String(url)).not.toContain("/pay/wallet-push");
     expect(init.headers["Idempotency-Key"]).toBeTruthy();
-    expect(JSON.parse(init.body)).toEqual({ method: "WALLET_PUSH", customer_phone: "255747730270" });
+    // The page declares it can show a USSD token; the server decides
+    // whether that ever applies.
+    expect(JSON.parse(init.body)).toEqual({
+      method: "WALLET_PUSH",
+      customer_phone: "255747730270",
+      accepts_next_actions: ["manual_ussd"],
+    });
 
     await waitFor(() => expect(screen.getByText("Payment prompt sent. Please approve on your phone.")).toBeInTheDocument());
   });
@@ -590,5 +596,189 @@ describe("PaymentForm network minimum", () => {
     expect(alertText.toLowerCase()).not.toContain("selcom");
     expect(alertText.toLowerCase()).not.toContain("error");
     expect(alertText.toLowerCase()).not.toContain("operator_minimum");
+  });
+});
+
+
+describe("PaymentForm Mixx by Yas token fallback", () => {
+  /**
+   * Below TZS 1,000 a Mixx by Yas push is refused. Where the merchant has
+   * the token route (manual_ussd_available, decided by the server), the
+   * customer is offered a token instead of the red minimum error, and
+   * pays by dialling the shortcode. The amount never changes.
+   */
+  const fallbackLink: PublicPaymentLink = { ...link, amount: "500.00", manual_ussd_available: true };
+  const TIGO = "0713000000";
+  const TOKEN = "00412345";
+  const action = {
+    type: "manual_ussd",
+    reason: "MIXX_BELOW_PUSH_MINIMUM",
+    network: "MIXXBYYAS",
+    shortcode: "*150*50*1#",
+    payment_token: TOKEN,
+    expires_at: null,
+    instructions_sw: ["Piga *150*50*1# kwenye simu yako yenye Mixx by Yas."],
+    instructions_en: ["Dial *150*50*1# from your Mixx by Yas phone."],
+  };
+
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  function payResponse(overrides: Record<string, unknown> = {}) {
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          collection_id: "22222222-2222-2222-2222-222222222222",
+          method: "WALLET_PUSH",
+          status: "pending",
+          message: "Waiting for your Mixx by Yas payment.",
+          qr: null,
+          payment_token: null,
+          payment_gateway_url: null,
+          next_action: action,
+          ...overrides,
+        },
+      }),
+    };
+  }
+
+  function typeTigo(target: PublicPaymentLink = fallbackLink) {
+    render(<PaymentForm slug="test-slug" link={target} />);
+    fireEvent.click(screen.getByRole("button", { name: /Pay by Mobile Money Push/ }));
+    fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: TIGO } });
+  }
+
+  it("offers the token instead of the blocking minimum error", () => {
+    typeTigo();
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Please enter TZS 1,000 or more/)).not.toBeInTheDocument();
+    expect(screen.getByText("Lipa kwa Mixx by Yas")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Get payment token/ })).toBeEnabled();
+  });
+
+  it("keeps the existing error where the merchant does not have the route", () => {
+    typeTigo({ ...fallbackLink, manual_ussd_available: false });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Minimum amount for Tigo / Mixx by Yas is TZS 1,000.");
+    expect(screen.getByRole("button", { name: /Pay by Mobile Money Push/ })).toBeDisabled();
+  });
+
+  it("keeps the shared floor: below TZS 200 nothing is offered", () => {
+    typeTigo({ ...fallbackLink, amount: "150.00" });
+
+    expect(screen.queryByText("Lipa kwa Mixx by Yas")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("shows the token, amount and shortcode instead of a QR, and never mentions a prompt", async () => {
+    fetchMock.mockResolvedValueOnce(payResponse());
+    typeTigo();
+    fireEvent.submit(screen.getByLabelText("Phone number").closest("form")!);
+
+    await waitFor(() => expect(screen.getByText(TOKEN)).toBeInTheDocument());
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({
+      method: "WALLET_PUSH",
+      customer_phone: TIGO,
+      accepts_next_actions: ["manual_ussd"],
+    });
+    // Leading zeros intact, shown as text.
+    expect(screen.getByText(TOKEN).textContent).toBe("00412345");
+    expect(screen.getByText("TZS 500.00")).toBeInTheDocument();
+    expect(screen.getAllByText("*150*50*1#").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Copy payment token" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Dial/ })).toHaveAttribute("href", "tel:*150*50*1%23");
+    expect(screen.getByRole("button", { name: /Check payment status/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Choose another method/ })).toBeInTheDocument();
+    expect(screen.getByText(/Usilipe tena ikiwa tayari umekatwa/)).toBeInTheDocument();
+    expect(screen.queryByText(/Scan the QR/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/sent to your phone/i)).not.toBeInTheDocument();
+    // Never asks for a PIN on this page.
+    expect(screen.queryByLabelText(/PIN/i)).not.toBeInTheDocument();
+  });
+
+  it("moves to success only when the status check says completed", async () => {
+    fetchMock
+      .mockResolvedValueOnce(payResponse())
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, data: { status: "pending", message: "Waiting" } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, data: { status: "completed", message: "Done" } }) });
+    typeTigo();
+    fireEvent.submit(screen.getByLabelText("Phone number").closest("form")!);
+    await waitFor(() => expect(screen.getByText(TOKEN)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Check payment status/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByText(TOKEN)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Check payment status/ }));
+    await waitFor(() => expect(screen.getByText("Payment completed")).toBeInTheDocument());
+    // The status endpoint, never the pay endpoint again: no second order.
+    expect(String(fetchMock.mock.calls[2][0])).toContain("/collections/22222222-2222-2222-2222-222222222222/status");
+  });
+
+  it("shows an expired or failed attempt as such, not as payable", async () => {
+    fetchMock
+      .mockResolvedValueOnce(payResponse())
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { status: "failed", message: "This payment expired." } }),
+      });
+    typeTigo();
+    fireEvent.submit(screen.getByLabelText("Phone number").closest("form")!);
+    await waitFor(() => expect(screen.getByText(TOKEN)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Check payment status/ }));
+
+    await waitFor(() => expect(screen.getByText("This payment expired.")).toBeInTheDocument());
+    expect(screen.queryByText(TOKEN)).not.toBeInTheDocument();
+  });
+
+  it("shows a provider failure as a failure, with no token", async () => {
+    fetchMock.mockResolvedValueOnce(
+      payResponse({
+        status: "failed",
+        message: "We couldn't get a payment token right now. Please choose another method.",
+        next_action: null,
+      }),
+    );
+    typeTigo();
+    fireEvent.submit(screen.getByLabelText("Phone number").closest("form")!);
+
+    await waitFor(() =>
+      expect(screen.getByText("We couldn't get a payment token right now. Please choose another method.")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(TOKEN)).not.toBeInTheDocument();
+  });
+
+  it("stops checking automatically after a while but keeps the token and warns against paying twice", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fetchMock
+      .mockResolvedValueOnce(payResponse())
+      .mockResolvedValue({ ok: true, json: async () => ({ success: true, data: { status: "pending", message: "Waiting" } }) });
+    typeTigo();
+    fireEvent.submit(screen.getByLabelText("Phone number").closest("form")!);
+    await waitFor(() => expect(screen.getByText(TOKEN)).toBeInTheDocument());
+
+    await vi.advanceTimersByTimeAsync(16 * 60 * 1000);
+
+    await waitFor(() => expect(screen.getByText(/We haven't received confirmation yet/)).toBeInTheDocument());
+    expect(screen.getByText(TOKEN)).toBeInTheDocument();
+    const callsAfterDeadline = fetchMock.mock.calls.length;
+    // Bounded: no more than one check per 10 seconds over 15 minutes.
+    expect(callsAfterDeadline).toBeLessThanOrEqual(1 + 15 * 6 + 1);
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(fetchMock.mock.calls.length).toBe(callsAfterDeadline);
   });
 });

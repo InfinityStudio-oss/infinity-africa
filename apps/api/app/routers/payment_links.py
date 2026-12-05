@@ -51,6 +51,13 @@ from app.services.crud import execute_maybe_single, get_by_id, insert_row, updat
 from app.services.dynamic_qr import execute_dynamic_qr_for_payment_link
 from app.services.hosted_checkout import execute_hosted_checkout_for_payment_link
 from app.services.idempotency import run_idempotent
+from app.services.manual_ussd import (
+    PUBLIC_PENDING_MESSAGE as MANUAL_USSD_PENDING_MESSAGE,
+)
+from app.services.manual_ussd import (
+    available_for_payment_link as manual_ussd_available_for_link,
+)
+from app.services.manual_ussd import is_manual_ussd_collection
 from app.services.merchant_gate import require_approved_merchant
 from app.services.payment_links import (
     batch_collection_counts,
@@ -188,7 +195,13 @@ def get_public_payment_link(public_slug: str):
     merchant = get_by_id(client, "merchants", uuid.UUID(link["merchant_id"]))
     merchant_name = merchant["business_name"] if merchant else "Unknown merchant"
 
-    return APIResponse(data=PublicPaymentLinkResponse(**link, merchant_name=merchant_name))
+    return APIResponse(
+        data=PublicPaymentLinkResponse(
+            **link,
+            merchant_name=merchant_name,
+            manual_ussd_available=manual_ussd_available_for_link(link),
+        )
+    )
 
 
 _PAYMENT_STATUS_COPY: dict[str, tuple[str, str]] = {
@@ -220,7 +233,7 @@ def get_public_collection_status(public_slug: str, collection_id: uuid.UUID):
 
     collection = execute_maybe_single(
         client.table("collections")
-        .select("status,provider_payment_status,failure_reason")
+        .select("status,provider_payment_status,failure_reason,metadata")
         .eq("id", str(collection_id))
         .eq("payment_link_id", link["id"])
         .maybe_single()
@@ -230,6 +243,10 @@ def get_public_collection_status(public_slug: str, collection_id: uuid.UUID):
 
     if collection["status"] == "successful":
         status, message = "completed", "Payment completed successfully."
+    elif collection["status"] == "processing" and is_manual_ussd_collection(collection):
+        # No prompt was sent for a manual-USSD payment, so "sent to your
+        # phone" would be untrue. Read from our own row: no provider call.
+        status, message = "pending", MANUAL_USSD_PENDING_MESSAGE
     elif collection["status"] == "processing":
         status, message = _PAYMENT_STATUS_COPY.get(
             collection.get("provider_payment_status") or "PENDING",
@@ -421,7 +438,11 @@ async def pay_payment_link(
             raise ConflictError(f"This payment link cannot be paid (status: {current['status']})")
 
         body = await initiate_collection_payment(
-            client, payment_link=current, method=payload.method, customer_phone=payload.customer_phone
+            client,
+            payment_link=current,
+            method=payload.method,
+            customer_phone=payload.customer_phone,
+            accepts_next_actions=payload.accepts_next_actions,
         )
         return status.HTTP_202_ACCEPTED, body
 
@@ -430,7 +451,13 @@ async def pay_payment_link(
         merchant_id=merchant_id,
         endpoint="POST /public/payment-links/{slug}/pay",
         idempotency_key=idempotency_key,
-        request_payload={"public_slug": public_slug, **payload.model_dump(mode="json")},
+        # An empty opt-in is left out so requests that do not use it hash
+        # exactly as they did before the field existed.
+        request_payload={
+            "public_slug": public_slug,
+            **payload.model_dump(mode="json", exclude={"accepts_next_actions"}),
+            **({"accepts_next_actions": payload.accepts_next_actions} if payload.accepts_next_actions else {}),
+        },
         handler=_handler,
     )
 

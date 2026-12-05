@@ -116,6 +116,40 @@ class CollectionPushCreateRequest(BaseModel):
         return validate_and_normalize_phone(value)
 
 
+# Customer actions a caller can declare it knows how to display. Today the
+# only one is the Mixx by Yas manual-USSD fallback (app/services/manual_ussd.py).
+NextActionType = Literal["manual_ussd"]
+
+
+class CollectionWalletPushCreateRequest(CollectionPushCreateRequest):
+    """POST /v1/collections/wallet-push. Same as the shared push shape,
+    plus the opt-in.
+
+    `accepts_next_actions: ["manual_ussd"]` declares that this caller can
+    show a payment token and USSD instructions. Only then may a Mixx by Yas
+    payment below TZS 1,000 come back as `processing` with a `next_action`
+    instead of the AMOUNT_BELOW_OPERATOR_MINIMUM 400 - and only where the
+    route is enabled for the merchant. Leaving it out keeps today's
+    behaviour exactly."""
+
+    accepts_next_actions: list[NextActionType] = Field(default_factory=list, max_length=1)
+
+
+class ManualUssdNextAction(BaseModel):
+    """What the customer has to do: dial `shortcode` and enter
+    `payment_token`. The token is Selcom's own value, as a string, leading
+    zeros included. `expires_at` is null unless a real expiry is known."""
+
+    type: Literal["manual_ussd"]
+    reason: Literal["MIXX_BELOW_PUSH_MINIMUM"]
+    network: Literal["MIXXBYYAS"]
+    shortcode: str
+    payment_token: str
+    expires_at: str | None = None
+    instructions_sw: list[str]
+    instructions_en: list[str]
+
+
 class CollectionPushCreateResponse(BaseModel):
     collection_id: uuid.UUID
     reference: str | None = None
@@ -125,6 +159,11 @@ class CollectionPushCreateResponse(BaseModel):
     recovery_reference: str | None = None
     status: ExternalCollectionStatus
     message: str
+    # Present only for an opted-in caller whose payment took the
+    # manual-USSD route. Absent means a push was requested as before.
+    amount: Decimal | None = None
+    currency: str | None = None
+    next_action: ManualUssdNextAction | None = None
 
 
 class CollectionQrCreateRequest(BaseModel):
@@ -197,6 +236,9 @@ class CollectionStatusResponse(BaseModel):
     cancelled_at: datetime | None = None
     created_at: str
     updated_at: str
+    # While a manual-USSD payment can still be paid. Null once it is
+    # resolved, failed or expired: a token is never shown as payable then.
+    next_action: ManualUssdNextAction | None = None
 
 
 class CollectionRecoveryLookupResponse(BaseModel):

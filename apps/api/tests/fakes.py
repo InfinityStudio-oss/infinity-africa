@@ -648,6 +648,25 @@ class _FakeTable:
                 error.code = "23505"
                 error.message = 'duplicate key value violates unique constraint "payment_recovery_references_pkey"'
                 raise error
+        if self.name == "checkout_orders" and row.get("payment_route") == "manual_ussd":
+            # checkout_orders_one_open_manual_ussd_per_link
+            # (20261206090000_checkout_orders_manual_ussd_route.sql): one
+            # open manual-USSD order per payment link. Raised with the
+            # code and index name Postgres uses, because that is what the
+            # application matches on to stop before calling Selcom.
+            open_statuses = ("preparing", "created")
+            link = row.get("payment_link_id")
+            if link and row.get("status") in open_statuses and any(
+                r.get("payment_route") == "manual_ussd"
+                and r.get("payment_link_id") == link
+                and r.get("status") in open_statuses
+                for r in self.rows
+            ):
+                index = "checkout_orders_one_open_manual_ussd_per_link"
+                error = Exception(f'duplicate key value violates unique constraint "{index}"')
+                error.code = "23505"
+                error.message = f'duplicate key value violates unique constraint "{index}"'
+                raise error
         if self.name in ("collections", "transactions"):
             # Partial unique indexes on provider_reference
             # (20260814090009_collections.sql, 20260814090011_transactions.sql),

@@ -14,6 +14,9 @@ export interface PublicPaymentLink {
   status: PaymentLinkStatus;
   success_redirect_url: string | null;
   failure_redirect_url: string | null;
+  /** Whether a Mixx by Yas customer below TZS 1,000 can be offered a
+   * payment token instead of being refused. Decided by the server. */
+  manual_ussd_available?: boolean;
 }
 
 export interface PublicCollectionReceipt {
