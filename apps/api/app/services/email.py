@@ -690,11 +690,26 @@ def send_payment_receipt_email(client: Client, *, merchant: dict, transaction: d
             ("Transaction ID", transaction.get("id") or "—"),
             ("Provider Reference", collection.get("provider_reference") or collection.get("provider_transid") or "—"),
             ("Merchant Reference", collection.get("merchant_reference") or "—"),
+            # Not every billing system can recover a service from this, so
+            # it is offered as a support reference, never promised as more.
+            ("Payment reference / Kumbukumbu ya malipo", collection.get("recovery_reference")),
             ("Date", collection.get("completed_at") or ""),
             ("Status", "Successful"),
         ]
         if value
     )
+
+    recovery_note = ""
+    if collection.get("recovery_reference"):
+        recovery_note = (
+            '<p style="margin:16px 0 0;font-size:13px;color:#6b7280;">'
+            "Keep the payment reference above. If the service you paid for has not started, "
+            "give it to the business you paid, or use it on their &ldquo;Already paid&rdquo; "
+            "screen if they offer one.<br>"
+            "Hifadhi kumbukumbu ya malipo hapo juu. Ikiwa huduma haijawashwa, tumia kumbukumbu "
+            "hii kwenye &lsquo;Nimeshalipa&rsquo; ikiwa mfumo wako unaruhusu, au wasiliana na mtoa huduma."
+            "</p>"
+        )
 
     body = f"""
     <p style="margin:0 0 4px;font-size:13px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.05em;">Payment Receipt</p>
@@ -708,6 +723,7 @@ def send_payment_receipt_email(client: Client, *, merchant: dict, transaction: d
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
       {rows}
     </table>
+    {recovery_note}
     {receipt_link_block}
     """
     html = _email_shell(body_html=body)

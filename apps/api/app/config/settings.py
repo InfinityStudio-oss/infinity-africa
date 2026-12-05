@@ -95,6 +95,11 @@ class Settings(BaseSettings):
     # 60 is still our own guess (docs/DIRECT_WALLET_PUSH_PARTNER_INTEGRATION.md).
     collection_create_max_per_minute_per_ip: int = 60
     collection_create_max_per_minute_per_key: int = 30
+    # GET /v1/collections/recovery/{recovery_reference}: a billing
+    # backend looking up one customer's payment. Read-only and cheap, but
+    # capped so a key cannot be used to sweep the reference space.
+    collection_recovery_lookup_max_per_minute_per_ip: int = 60
+    collection_recovery_lookup_max_per_minute_per_key: int = 30
 
     # Giving an abandoned mobile money push a terminal answer
     # (app/services/collection_expiry.py).
@@ -434,6 +439,25 @@ class Settings(BaseSettings):
     # Left blank, no webhook field is sent at all (Selcom never calls
     # back; reconciliation still works via the manual refresh endpoints).
     selcom_checkout_webhook_url: str = ""
+
+    # Which Selcom Checkout remarks field carries the payment recovery
+    # reference into the customer's SMS "Remark" line. Selcom has said a
+    # reference can appear there, but which request field it reads -
+    # buyer_remarks, merchant_remarks, or both - has NOT been supplied to
+    # this codebase. So this is off ("") until someone sets it from
+    # Selcom's written answer; it is never guessed and never sets both.
+    #   ""                  -> no remarks are added (default)
+    #   "buyer_remarks"     -> the reference goes in buyer_remarks
+    #   "merchant_remarks"  -> the reference goes in merchant_remarks
+    # Setting it changes the request body, and so the signature, for every
+    # create-order-minimal call - verify on Selcom's sandbox first.
+    selcom_checkout_recovery_remarks_field: str = ""
+    # Selcom's maximum length for that remarks field, once they state it.
+    # When existing remarks plus the reference would exceed it, the
+    # reference is left out and the existing remarks are sent untouched:
+    # a merchant's own text is never cut to make room. Unset (0) means no
+    # limit has been confirmed, and nothing is truncated either way.
+    selcom_checkout_remarks_max_length: int = 0
 
     # Confirmed 2026-08-27 against 5 real deliveries: Selcom's Checkout
     # webhook sends no signature at all, so POST /v1/webhooks/selcom/checkout
@@ -1046,6 +1070,20 @@ class Settings(BaseSettings):
             default,
         )
         return default
+
+    @field_validator("selcom_checkout_recovery_remarks_field")
+    @classmethod
+    def _recovery_remarks_field_is_known(cls, value: str) -> str:
+        """Exactly one of Selcom's two documented field names, or off.
+        A typo here would silently send nothing - or, worse, look
+        configured while sending nothing - so it fails at startup."""
+        normalized = (value or "").strip()
+        if normalized not in ("", "buyer_remarks", "merchant_remarks"):
+            raise ValueError(
+                "SELCOM_CHECKOUT_RECOVERY_REMARKS_FIELD must be empty, "
+                "'buyer_remarks' or 'merchant_remarks'"
+            )
+        return normalized
 
     @model_validator(mode="after")
     def _security_controls_default_closed_in_production(self) -> "Settings":

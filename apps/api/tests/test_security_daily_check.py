@@ -147,6 +147,11 @@ def test_the_deny_all_tables_are_the_expected_nineteen(check):
         "merchant_payout_settings",
         "merchant_referrals",
         "merchant_withdrawal_otp_challenges",
+        # Added 2026-12-05 with payment recovery references. Deny-all
+        # because the primary key here is what makes every reference
+        # unique; a browser that could insert could squat on references,
+        # and one that could read could list another merchant's.
+        "payment_recovery_references",
         # Added 2026-11-16 with the Disbursement API. Both deny-all, both
         # for the same reason: a merchant reaching these with the anon key
         # could approve their own destinations or read every payout they

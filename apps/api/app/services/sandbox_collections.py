@@ -30,6 +30,7 @@ from app.core.payment_minimums import assert_amount_allowed
 from app.core.references import generate_reference
 from app.core.time import utc_now_iso
 from app.services.crud import insert_row
+from app.services.recovery_references import reserve_recovery_reference
 from app.services.webhooks import enqueue_webhook_event
 
 logger = logging.getLogger("infinity.sandbox_collections")
@@ -111,6 +112,11 @@ def execute_sandbox_collection(
     else:
         assert_amount_allowed(amount, customer_phone=customer_phone)
 
+    # A sandbox attempt gets a real, reserved reference in the sandbox
+    # environment, so a partner can exercise the recovery lookup end to
+    # end with a test key. A live key can never find it.
+    recovery_reference = reserve_recovery_reference(client, merchant_id=merchant_id, environment="sandbox")
+
     internal_status = _SIMULATE_TO_INTERNAL_STATUS.get(simulate_status or "successful", "successful")
     now = utc_now_iso()
     sandbox_reference = f"SANDBOX-{uuid.uuid4().hex[:12].upper()}"
@@ -121,6 +127,7 @@ def execute_sandbox_collection(
         {
             "merchant_id": str(merchant_id),
             "environment": "sandbox",
+            "recovery_reference": recovery_reference,
             "method": _EXTERNAL_METHOD_TO_INTERNAL[external_method],
             "amount": str(amount),
             "currency": currency,
@@ -171,6 +178,9 @@ def _emit_sandbox_webhook(
         "collection_id": collection["id"],
         "reference": collection.get("merchant_reference"),
         "merchant_reference": collection.get("merchant_reference"),
+        # Same key, same meaning as a live event (see
+        # app/services/collections.py::_collection_webhook_payload).
+        "recovery_reference": collection.get("recovery_reference"),
         "amount": collection["amount"],
         "currency": collection["currency"],
         "status": _INTERNAL_TO_EXTERNAL_STATUS.get(internal_status, internal_status),

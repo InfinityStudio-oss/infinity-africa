@@ -26,7 +26,8 @@ from app.config import get_settings
 from app.core.payment_minimums import assert_amount_allowed
 from app.core.references import generate_reference
 from app.core.time import utc_now_iso
-from app.services.crud import execute_maybe_single, insert_row
+from app.services.crud import execute_maybe_single, insert_row, update_row
+from app.services.recovery_references import reserve_recovery_reference
 from app.services.selcom_checkout.client import (
     SelcomCheckoutHTTPClient,
     get_selcom_checkout_credentials,
@@ -66,6 +67,45 @@ def _is_duplicate_provider_reference(exc: Exception) -> bool:
 
 
 
+def remarks_with_recovery_reference(
+    *,
+    buyer_remarks: str | None,
+    merchant_remarks: str | None,
+    recovery_reference: str,
+    field: str,
+    max_length: int,
+) -> tuple[str | None, str | None]:
+    """The (buyer_remarks, merchant_remarks) actually sent to Selcom.
+
+    `field` is settings.selcom_checkout_recovery_remarks_field: "" leaves
+    both untouched. Otherwise exactly that one field carries the
+    reference - never both, because which one reaches the SMS has not been
+    confirmed and writing both would be a guess.
+
+    Existing remarks are a merchant's own words and are never cut: the
+    reference is appended after them, and if a confirmed max_length would
+    be exceeded the reference is left out instead.
+    """
+    if field not in ("buyer_remarks", "merchant_remarks"):
+        return buyer_remarks, merchant_remarks
+
+    existing = buyer_remarks if field == "buyer_remarks" else merchant_remarks
+    existing = (existing or "").strip()
+    combined = f"{existing} {recovery_reference}" if existing else recovery_reference
+    if max_length and len(combined) > max_length:
+        logger.warning(
+            "recovery_reference_not_in_remarks field=%s reason=length existing_length=%d max_length=%d",
+            field,
+            len(existing),
+            max_length,
+        )
+        return buyer_remarks, merchant_remarks
+
+    if field == "buyer_remarks":
+        return combined, merchant_remarks
+    return buyer_remarks, combined
+
+
 async def create_checkout_order_minimal(
     client: Client,
     *,
@@ -81,10 +121,23 @@ async def create_checkout_order_minimal(
     payment_link_id: uuid.UUID | None = None,
     merchant_reference: str | None = None,
 ) -> dict:
-    """Calls Selcom, then persists the full result (success or not) to
-    checkout_orders regardless of outcome — mirrors disbursements.py's
-    convention of always keeping the raw provider response for
-    support/reconciliation, not just on success.
+    """Creates one Selcom Checkout order, in three durable steps:
+
+    1. Reserve a payment recovery reference and write the order as
+       `preparing`, with its order_id, its reference and the exact remarks
+       about to be sent. Nothing has reached Selcom yet, so any failure
+       here - a reference collision, a database error - stops the payment
+       with nothing to clean up.
+    2. Call Selcom once, with that order_id.
+    3. Record Selcom's answer on the same row (`created` or `failed`).
+
+    So a crash between 2 and 3 leaves a `preparing` row that still names
+    the order_id Selcom may know about and the reference the customer may
+    have been shown - never a provider order nothing here can trace. And
+    nothing in this function ever creates a second Selcom order: not on a
+    timeout, not on a failed write.
+
+    The full provider response is kept whatever the outcome, as before.
 
     buyer_phone must already be normalized to "255XXXXXXXXX" by the
     caller's request schema (see CreateOrderMinimalRequest) — this
@@ -95,54 +148,112 @@ async def create_checkout_order_minimal(
     # network has been chosen yet. See app/core/payment_minimums.py.
     assert_amount_allowed(Decimal(str(amount)))
 
-    order_id = generate_reference("ORD")
     settings = get_settings()
-
+    # Built first: a misconfigured client should fail before anything is
+    # reserved or written.
     checkout_client = SelcomCheckoutHTTPClient(credentials=get_selcom_checkout_credentials())
-    result = await checkout_client.create_order_minimal(
-        order_id=order_id,
-        buyer_email=buyer_email,
-        buyer_name=buyer_name,
-        buyer_phone=buyer_phone,
-        amount=str(amount),
-        currency=currency,
-        no_of_items=no_of_items,
+
+    # Step 1. Checkout orders only exist for live payments; sandbox keys
+    # are routed to app/services/sandbox_collections.py instead.
+    recovery_reference = reserve_recovery_reference(client, merchant_id=merchant_id, environment="live")
+    order_id = generate_reference("ORD")
+    sent_buyer_remarks, sent_merchant_remarks = remarks_with_recovery_reference(
         buyer_remarks=buyer_remarks,
         merchant_remarks=merchant_remarks,
-        webhook=settings.selcom_checkout_webhook_url or None,
+        recovery_reference=recovery_reference,
+        field=settings.selcom_checkout_recovery_remarks_field,
+        max_length=settings.selcom_checkout_remarks_max_length,
     )
 
-    row = {
-        "merchant_id": str(merchant_id),
-        "payment_link_id": str(payment_link_id) if payment_link_id else None,
-        "order_id": order_id,
-        "merchant_reference": merchant_reference,
-        "buyer_email": buyer_email,
-        "buyer_name": buyer_name,
-        "buyer_phone": buyer_phone,
-        "amount": str(amount),
-        "currency": currency,
-        "buyer_remarks": buyer_remarks,
-        "merchant_remarks": merchant_remarks,
-        "no_of_items": no_of_items,
-        "status": "created" if result.is_success else "failed",
-        "provider": "selcom",
-        "provider_reference": result.reference or None,
-        "gateway_buyer_uuid": result.gateway_buyer_uuid,
-        "payment_token": result.payment_token,
-        "qr": result.qr,
-        "payment_gateway_url": result.payment_gateway_url,
-        "provider_result_code": result.resultcode,
-        "provider_result": result.result,
-        "provider_message": result.message,
-        "raw_response": result.raw_response,
-        "initiated_at": utc_now_iso(),
-    }
+    prepared = insert_row(
+        client,
+        "checkout_orders",
+        {
+            "merchant_id": str(merchant_id),
+            "payment_link_id": str(payment_link_id) if payment_link_id else None,
+            "order_id": order_id,
+            "recovery_reference": recovery_reference,
+            "merchant_reference": merchant_reference,
+            "buyer_email": buyer_email,
+            "buyer_name": buyer_name,
+            "buyer_phone": buyer_phone,
+            "amount": str(amount),
+            "currency": currency,
+            # What is actually transmitted, so the row is a true record of
+            # the signed request.
+            "buyer_remarks": sent_buyer_remarks,
+            "merchant_remarks": sent_merchant_remarks,
+            "no_of_items": no_of_items,
+            "status": "preparing",
+            "provider": "selcom",
+            "initiated_at": utc_now_iso(),
+        },
+    )
 
+    # Step 2.
     try:
-        return insert_row(client, "checkout_orders", row)
+        result = await checkout_client.create_order_minimal(
+            order_id=order_id,
+            buyer_email=buyer_email,
+            buyer_name=buyer_name,
+            buyer_phone=buyer_phone,
+            amount=str(amount),
+            currency=currency,
+            no_of_items=no_of_items,
+            buyer_remarks=sent_buyer_remarks,
+            merchant_remarks=sent_merchant_remarks,
+            webhook=settings.selcom_checkout_webhook_url or None,
+        )
+    except Exception as exc:
+        # No answer. The order may or may not exist on Selcom's side; an
+        # order shell moves no money, and nothing will push against this
+        # one. Recorded as failed - same reference, same order_id - and
+        # the error still reaches the caller exactly as before. Never
+        # retried with a new order.
+        _record_outcome(
+            client,
+            prepared,
+            {
+                "status": "failed",
+                "provider_message": f"No response from Selcom ({type(exc).__name__})",
+            },
+        )
+        raise
+
+    # Step 3.
+    return _record_outcome(
+        client,
+        prepared,
+        {
+            "status": "created" if result.is_success else "failed",
+            "provider_reference": result.reference or None,
+            "gateway_buyer_uuid": result.gateway_buyer_uuid,
+            "payment_token": result.payment_token,
+            "qr": result.qr,
+            "payment_gateway_url": result.payment_gateway_url,
+            "provider_result_code": result.resultcode,
+            "provider_result": result.result,
+            "provider_message": result.message,
+            "raw_response": result.raw_response,
+        },
+    )
+
+
+def _record_outcome(client: Client, prepared: dict, outcome: dict) -> dict:
+    """Writes Selcom's answer onto the prepared row. Never calls Selcom.
+
+    If this write fails the row stays `preparing`, still holding the
+    order_id and reference, and the error reaches the caller. That is the
+    recoverable state; creating another order would not be."""
+    try:
+        row = update_row(client, "checkout_orders", uuid.UUID(prepared["id"]), outcome)
     except Exception as exc:
         if not _is_duplicate_provider_reference(exc):
+            logger.error(
+                "checkout_order_outcome_not_recorded order_id=%s merchant_id=%s",
+                prepared.get("order_id"),
+                prepared.get("merchant_id"),
+            )
             raise
         # Selcom handed back a reference we have already stored. It is
         # their value, under our unique index, so their repeating it
@@ -156,10 +267,13 @@ async def create_checkout_order_minimal(
         # provider's identifier, not a fault of ours to fix.
         logger.warning(
             "checkout_order_duplicate_provider_reference order_id=%s merchant_id=%s",
-            order_id,
-            merchant_id,
+            prepared.get("order_id"),
+            prepared.get("merchant_id"),
         )
-        return insert_row(client, "checkout_orders", {**row, "provider_reference": None})
+        row = update_row(
+            client, "checkout_orders", uuid.UUID(prepared["id"]), {**outcome, "provider_reference": None}
+        )
+    return row if row is not None else {**prepared, **outcome}
 
 
 async def get_or_create_checkout_order_for_payment_link(client: Client, *, payment_link: dict, buyer_phone: str) -> dict:

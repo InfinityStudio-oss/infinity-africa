@@ -634,6 +634,20 @@ class _FakeTable:
             # next_attempt_at is `not null default now()` in the migration.
             row.setdefault("next_attempt_at", now)
             row.setdefault("attempts", 0)
+        if self.name == "payment_recovery_references":
+            # recovery_reference is the PRIMARY KEY
+            # (20261205100000_payment_recovery_references.sql). That key is
+            # the whole uniqueness guarantee, so the fake raises exactly
+            # what Postgres does - code and constraint name - or the
+            # collision handling would never be exercised here.
+            ref = row.get("recovery_reference")
+            if ref and any(r.get("recovery_reference") == ref for r in self.rows):
+                error = Exception(
+                    'duplicate key value violates unique constraint "payment_recovery_references_pkey"'
+                )
+                error.code = "23505"
+                error.message = 'duplicate key value violates unique constraint "payment_recovery_references_pkey"'
+                raise error
         if self.name in ("collections", "transactions"):
             # Partial unique indexes on provider_reference
             # (20260814090009_collections.sql, 20260814090011_transactions.sql),

@@ -119,6 +119,10 @@ class CollectionPushCreateRequest(BaseModel):
 class CollectionPushCreateResponse(BaseModel):
     collection_id: uuid.UUID
     reference: str | None = None
+    # Payment recovery reference for this attempt (10 characters). Null
+    # for payments created before it existed. Not the same thing as
+    # `reference`, which is yours and keeps its meaning.
+    recovery_reference: str | None = None
     status: ExternalCollectionStatus
     message: str
 
@@ -161,6 +165,10 @@ class CollectionQrCreateResponse(BaseModel):
 
     collection_id: uuid.UUID
     reference: str | None = None
+    # Payment recovery reference for this attempt (10 characters). Null
+    # for payments created before it existed. Not the same thing as
+    # `reference`, which is yours and keeps its meaning.
+    recovery_reference: str | None = None
     status: ExternalCollectionStatus
     payment_token: str | None = None
     qr_payload: str | None = None
@@ -170,6 +178,10 @@ class CollectionQrCreateResponse(BaseModel):
 class CollectionStatusResponse(BaseModel):
     collection_id: uuid.UUID
     reference: str | None = None
+    # Payment recovery reference for this attempt (10 characters). Null
+    # for payments created before it existed. Not the same thing as
+    # `reference`, which is yours and keeps its meaning.
+    recovery_reference: str | None = None
     status: ExternalCollectionStatus
     amount: Decimal
     currency: str
@@ -185,3 +197,39 @@ class CollectionStatusResponse(BaseModel):
     cancelled_at: datetime | None = None
     created_at: str
     updated_at: str
+
+
+class CollectionRecoveryLookupResponse(BaseModel):
+    """GET /v1/collections/recovery/{recovery_reference}.
+
+    Payment evidence for one attempt, for a billing system's backend to
+    reconcile against the purchase it already has on record. Deliberately
+    small: no phone number, no customer name, no provider identifiers or
+    raw responses. A billing system that needs to know who bought what
+    must already know it - this endpoint will not tell it.
+
+    `payment_confirmed` is true only for a collection that is
+    `successful` right now. pending, processing, pending_clearance (held
+    for review), failed, cancelled and reversed are all false. It says
+    the money arrived; it does not say that anyone is entitled to a new
+    service because of it.
+
+    `paid_at` is only ever set alongside `payment_confirmed: true`, and
+    only from the time the payment was actually confirmed - never
+    invented.
+    """
+
+    collection_id: uuid.UUID
+    recovery_reference: str
+    # The merchant's own reference from the original request, unchanged.
+    reference: str | None = None
+    status: ExternalCollectionStatus
+    payment_confirmed: bool
+    amount: Decimal
+    currency: str
+    paid_at: datetime | None = None
+    # Existing purchase context, when the payment came through one.
+    payment_link_id: uuid.UUID | None = None
+    invoice_id: uuid.UUID | None = None
+    created_at: str
+    sandbox: bool

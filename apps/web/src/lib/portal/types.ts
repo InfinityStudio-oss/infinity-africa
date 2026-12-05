@@ -285,6 +285,9 @@ export interface PaymentTracking {
     payment_id: string | null;
     /** The integrator's own order/subscriber reference. */
     merchant_reference: string | null;
+    /** The payer's 10-character payment recovery reference (the one on
+     * their receipt). Null for withdrawals and for older payments. */
+    recovery_reference?: string | null;
     transaction_reference: string | null;
     provider_reference: string | null;
   };

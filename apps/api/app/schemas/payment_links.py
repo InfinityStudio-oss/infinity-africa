@@ -240,6 +240,9 @@ class PublicCollectionReceiptResponse(BaseModel):
     customer_phone: str | None = None
     method: str
     merchant_reference: str | None = None
+    # The payer's own payment reference, for support or a billing
+    # provider's "Already paid" screen. Null for older payments.
+    recovery_reference: str | None = None
     provider_reference: str | None = None
     provider_transid: str | None = None
     channel: str | None = None

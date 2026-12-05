@@ -22,7 +22,7 @@ as every other money-moving endpoint in this codebase.
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 
 from app.auth import (
     authorize_merchant_action,
@@ -30,9 +30,10 @@ from app.auth import (
     require_api_key_scope,
 )
 from app.config.settings import get_settings
-from app.core.errors import ConflictError, NotFoundError, ValidationAPIError
+from app.core.errors import APIError, ConflictError, NotFoundError, ValidationAPIError
 from app.core.feature_flags import require_collections_enabled
 from app.core.rate_limit import enforce_rate_limit, rate_limit
+from app.core.recovery_reference import normalize_recovery_reference
 from app.database.session import get_supabase_admin
 from app.schemas.auth import AuthenticatedCaller
 from app.schemas.collections_api import (
@@ -42,6 +43,7 @@ from app.schemas.collections_api import (
     CollectionPushCreateResponse,
     CollectionQrCreateRequest,
     CollectionQrCreateResponse,
+    CollectionRecoveryLookupResponse,
     CollectionStatusResponse,
 )
 from app.schemas.common import APIResponse
@@ -157,6 +159,7 @@ def _status_response(row: dict) -> CollectionStatusResponse:
     return CollectionStatusResponse(
         collection_id=uuid.UUID(row["id"]),
         reference=row.get("merchant_reference"),
+        recovery_reference=row.get("recovery_reference"),
         status=to_external_status(row["status"]),
         amount=row["amount"],
         currency=row["currency"],
@@ -304,6 +307,7 @@ async def create_wallet_push_collection(
         body = {
             "collection_id": collection["id"],
             "reference": collection.get("merchant_reference"),
+            "recovery_reference": collection.get("recovery_reference"),
             "status": to_external_status(collection["status"]),
             "message": message,
         }
@@ -378,6 +382,7 @@ async def create_selcom_pesa_collection(
         body = {
             "collection_id": collection["id"],
             "reference": collection.get("merchant_reference"),
+            "recovery_reference": collection.get("recovery_reference"),
             "status": to_external_status(collection["status"]),
             "message": message,
         }
@@ -449,6 +454,7 @@ async def create_qr_collection(
         body = {
             "collection_id": collection["id"],
             "reference": collection.get("merchant_reference"),
+            "recovery_reference": collection.get("recovery_reference"),
             "status": to_external_status(collection["status"]),
             "payment_token": collection.get("payment_token"),
             "qr_payload": collection.get("qr"),
@@ -465,6 +471,126 @@ async def create_qr_collection(
         handler=_handler,
     )
     return APIResponse(data=CollectionQrCreateResponse(**body))
+
+
+# --- payment recovery lookup -------------------------------------------------
+
+
+class InvalidRecoveryReferenceError(APIError):
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "invalid_recovery_reference"
+
+
+# One answer for "no such reference", "another merchant's reference" and
+# "this reference, but in the other environment". Telling them apart
+# would let a caller learn which references exist elsewhere.
+_RECOVERY_NOT_FOUND = "No payment was found for this reference."
+
+
+def _recovery_lookup_ip_limit() -> int:
+    return get_settings().collection_recovery_lookup_max_per_minute_per_ip
+
+
+def _pick_recovery_row(rows: list[dict]) -> dict:
+    """One checkout order can sit behind several collections - a failed
+    push, then a retry on the same payment-link order - and they share
+    the attempt's reference. A confirmed payment, if there is one, is the
+    answer; otherwise the most recent attempt."""
+    successful = [r for r in rows if r.get("status") == "successful"]
+    pool = successful or rows
+    return max(pool, key=lambda r: str(r.get("created_at") or ""))
+
+
+@router.get(
+    "/recovery/{recovery_reference}",
+    response_model=APIResponse[CollectionRecoveryLookupResponse],
+)
+def lookup_collection_by_recovery_reference(
+    recovery_reference: str,
+    response: Response,
+    caller: Annotated[AuthenticatedCaller, Depends(get_authenticated_caller)],
+    _rate_limit: Annotated[
+        None,
+        Depends(rate_limit(scope="collection_recovery_lookup", limit=_recovery_lookup_ip_limit, window_seconds=60)),
+    ],
+):
+    """Payment evidence for a payment recovery reference.
+
+    For a billing system's BACKEND, using that merchant's own API key
+    with `collections:read`. Never call it from a captive portal or any
+    browser: the key would be exposed.
+
+    Scope of the answer: only this key's merchant, only this key's
+    environment. Anything else - unknown, another merchant's, the other
+    environment's - is the same 404.
+
+    Read-only by construction. It never calls a provider, never refreshes
+    a status, never touches a ledger, and never marks a reference as
+    used: looking a payment up twice gives the same answer twice.
+    `payment_confirmed: true` says the money arrived. Whether that entitles
+    anyone to service is the billing system's decision, made against the
+    purchase it already holds.
+    """
+    response.headers["Cache-Control"] = "no-store"
+
+    # An API key only. A key belongs to exactly one merchant, so the
+    # merchant is never taken from the request.
+    if caller.actor_type != "api_key" or caller.merchant_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This lookup requires a merchant API key with collections:read.",
+        )
+    # The merchant is the key's own; this is the same ownership check
+    # every other flat route makes once its merchant is known.
+    authorize_merchant_action(caller, caller.merchant_id, *_DASHBOARD_ROLES)
+    require_api_key_scope(caller, "collections:read")
+    enforce_rate_limit(
+        scope="collection_recovery_lookup_caller",
+        key=f"{caller.actor_type}:{caller.actor_id}",
+        limit=get_settings().collection_recovery_lookup_max_per_minute_per_key,
+        window_seconds=60,
+    )
+
+    normalized = normalize_recovery_reference(recovery_reference)
+    if normalized is None:
+        raise InvalidRecoveryReferenceError(
+            "A payment reference is exactly 10 letters and numbers, for example as shown on the payment receipt."
+        )
+
+    client = get_supabase_admin()
+    rows = (
+        client.table("collections")
+        .select(
+            "id,merchant_reference,recovery_reference,status,amount,currency,"
+            "completed_at,payment_link_id,invoice_id,created_at,environment"
+        )
+        .eq("merchant_id", str(caller.merchant_id))
+        .eq("environment", caller.environment or "live")
+        .eq("recovery_reference", normalized)
+        .execute()
+        .data
+    ) or []
+    if not rows:
+        raise NotFoundError(_RECOVERY_NOT_FOUND)
+
+    row = _pick_recovery_row(rows)
+    confirmed = row["status"] == "successful"
+    return APIResponse(
+        data=CollectionRecoveryLookupResponse(
+            collection_id=uuid.UUID(row["id"]),
+            recovery_reference=normalized,
+            reference=row.get("merchant_reference"),
+            status=to_external_status(row["status"]),
+            payment_confirmed=confirmed,
+            amount=row["amount"],
+            currency=row["currency"],
+            paid_at=row.get("completed_at") if confirmed else None,
+            payment_link_id=row.get("payment_link_id"),
+            invoice_id=row.get("invoice_id"),
+            created_at=str(row["created_at"]),
+            sandbox=row.get("environment") == "sandbox",
+        )
+    )
 
 
 @router.get("/{collection_id}", response_model=APIResponse[CollectionStatusResponse])
