@@ -616,6 +616,63 @@ def test_resolve_collection_leaves_a_processing_result_unchanged(fake_client):
     assert fake_client.table("webhook_events")._table.rows == []
 
 
+def test_a_late_payment_success_carries_no_leftover_expiry_fields(fake_client):
+    """Production, 2026-12-05: a TZS 500 M-Pesa push expired at 11:43,
+    the customer approved at 11:45, and the reopened collection resolved
+    successful. collection.success still carried failed_at and "The
+    payment request expired before it was approved." next to status
+    "successful". A merchant handler that checks for a failure reason would
+    then refuse a customer who has paid. The success must clear the expiry."""
+    from app.services.collections import resolve_collection
+    from app.services.selcom.schemas import CollectionResult
+
+    merchant_id, admin_id = _merchant_and_admin(fake_client, webhook_url="https://merchant.example.com/hooks")
+
+    initiate = client.post(
+        "/v1/collections/stk-push",
+        headers={**auth_headers(admin_id), "Idempotency-Key": str(uuid.uuid4())},
+        json={"merchant_id": str(merchant_id), "amount": "1000.00", "customer_phone": "+255700000000"},
+    ).json()["data"]
+
+    # The state the late-payment path leaves behind: expired by us, then
+    # reopened to `processing` with every expiry field still in place.
+    row = next(r for r in fake_client.table("collections")._table.rows if r["id"] == initiate["id"])
+    row.update(
+        {
+            "status": "processing",
+            "failure_reason": "expired",
+            "failure_reason_code": "expired",
+            "failure_reason_message": "The payment request expired before it was approved.",
+            "provider_status_code": None,
+            "failed_at": "2026-12-05T08:43:46.999313+00:00",
+            "next_check_at": "2026-12-05T08:45:25.870262+00:00",
+        }
+    )
+
+    result = CollectionResult(
+        provider="selcom", provider_reference=initiate["provider_reference"], status="successful"
+    )
+    resolved = resolve_collection(fake_client, collection_id=uuid.UUID(initiate["id"]), result=result)
+
+    assert resolved["status"] == "successful"
+    for field in (
+        "failure_reason",
+        "failure_reason_code",
+        "failure_reason_message",
+        "failed_at",
+        "cancelled_at",
+        "next_check_at",
+    ):
+        assert resolved.get(field) is None, field
+
+    success = [e for e in fake_client.table("webhook_events")._table.rows if e["event_name"] == "collection.success"]
+    assert len(success) == 1
+    payload = success[0]["payload"]
+    assert payload["status"] == "successful"
+    for key in ("failed_at", "failure_reason_code", "failure_reason_message", "reason", "cancelled_at"):
+        assert key not in payload, key
+
+
 def test_resolving_a_collection_linked_to_a_payment_link_marks_it_paid(fake_client):
     merchant_id, admin_id = _merchant_and_admin(fake_client, webhook_url="https://merchant.example.com/hooks")
     link = _create_payment_link(merchant_id, admin_id, allowed_payment_methods=["STK_PUSH"])
