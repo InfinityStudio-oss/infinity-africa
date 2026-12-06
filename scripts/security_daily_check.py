@@ -67,6 +67,7 @@ PASS, FAIL, SKIP = "PASS", "FAIL", "SKIPPED"
 # to catch.
 NOT_CREDENTIALS = {
     "COLLECTION_CREATE_MAX_PER_MINUTE_PER_KEY",  # a rate limit
+    "COLLECTION_RECOVERY_LOOKUP_MAX_PER_MINUTE_PER_KEY",  # a rate limit
     "ENABLE_MERCHANT_API_KEYS",                  # a feature flag
     # Monitoring. Checked individually on 2026-10-20 rather than waved
     # through: a Sentry DSN is public by design and cannot read anything
