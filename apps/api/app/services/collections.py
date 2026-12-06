@@ -434,6 +434,27 @@ def resolve_collection(client: Client, *, collection_id: uuid.UUID, result: Coll
         collection_update["failed_at"] = utc_now_iso()
         if reason_code == USER_CANCELLED:
             collection_update["cancelled_at"] = utc_now_iso()
+    else:
+        # A collection reaches success from `processing`, but that may be a
+        # reopened one: we expired it, then the customer approved late and
+        # Selcom confirmed. Its failure fields are leftovers from that
+        # expiry. Left in place, collection.success went out carrying
+        # failed_at and "The payment request expired before it was
+        # approved." alongside status "successful", and the status lookup
+        # said the same. A merchant handler that checks for a failure reason
+        # would refuse a paid customer. The earlier collection.failed event
+        # and the audit log still record that the expiry happened.
+        collection_update.update(
+            {
+                "failure_reason": None,
+                "failure_reason_code": None,
+                "failure_reason_message": None,
+                "provider_status_code": None,
+                "failed_at": None,
+                "cancelled_at": None,
+                "next_check_at": None,
+            }
+        )
     collection = update_row(client, "collections", collection_id, collection_update)
 
     if final_status == "successful":
