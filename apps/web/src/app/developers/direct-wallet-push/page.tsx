@@ -40,6 +40,24 @@ const STATUSES: Array<{ status: string; meaning: string; action: string }> = [
   { status: "reversed", meaning: "Reversed after completing.", action: "Reverse your fulfilment." },
 ];
 
+const EN = "You do not have enough balance to complete this payment. Please top up your mobile-money wallet and try again.";
+const SW = "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.";
+
+const INSUFFICIENT_BALANCE_FIELDS: Array<{ field: string; value: React.ReactNode; audience: string }> = [
+  {
+    field: "failure_reason_code",
+    value: <Code>insufficient_balance</Code>,
+    audience: "Your code. Switch on this.",
+  },
+  {
+    field: "failure_reason_message",
+    value: "The customer does not have enough balance.",
+    audience: "The business (dashboards, support).",
+  },
+  { field: "failure_customer_message_en", value: EN, audience: "The customer, in English." },
+  { field: "failure_customer_message_sw", value: SW, audience: "The customer, in Swahili." },
+];
+
 const REASONS: Array<{ code: string; meaning: string }> = [
   { code: "user_cancelled", meaning: "The customer cancelled the prompt." },
   { code: "provider_declined", meaning: "Declined by the payment provider." },
@@ -570,14 +588,13 @@ def handle_webhook(request):
           unknown codes gracefully — the set can grow.
         </p>
         <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
-          To show the <strong>customer</strong> something, use <Code>failure_customer_message_en</Code> and{" "}
-          <Code>failure_customer_message_sw</Code>. They are set only for codes with customer wording (today{" "}
-          <Code>insufficient_balance</Code>) and are <Code>null</Code> otherwise. They appear in the create response
-          when the push is refused straight away, in the <Code>collection.failed</Code> webhook when the failure
-          arrives later, and always in <Code>GET /v1/collections/{"{collection_id}"}</Code>. On{" "}
-          <Code>insufficient_balance</Code>: show the message as text, stop waiting for that attempt, keep the
-          package selected, never activate service, and never retry the push automatically. A retry is the
-          customer&apos;s choice and needs a new <Code>Idempotency-Key</Code>.
+          To show the <strong>customer</strong> something, use <Code>failure_customer_message_en</Code> or{" "}
+          <Code>failure_customer_message_sw</Code>. They are set only for codes with customer wording, today{" "}
+          <Code>insufficient_balance</Code>, and are <Code>null</Code> otherwise. See{" "}
+          <a href="#insufficient-balance" className="text-primary font-semibold hover:underline">
+            Insufficient customer balance
+          </a>{" "}
+          below.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -597,6 +614,165 @@ def handle_webhook(request):
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section id="insufficient-balance" className="mb-12 scroll-mt-24">
+        <h2 className="text-xl font-semibold text-on-surface mb-3">Insufficient customer balance</h2>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          When the customer&apos;s mobile-money wallet cannot cover the payment, the collection fails with{" "}
+          <Code>failure_reason_code: &quot;insufficient_balance&quot;</Code> and a ready-to-show customer message in
+          English and Swahili. Your captive portal shows that message, stops waiting, and lets the customer top up
+          and pay again.
+        </p>
+        <div className="overflow-x-auto mb-4">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-outline-variant/40">
+                <th className="py-2 pr-4 font-semibold text-on-surface">Field</th>
+                <th className="py-2 pr-4 font-semibold text-on-surface">Value</th>
+                <th className="py-2 font-semibold text-on-surface">For</th>
+              </tr>
+            </thead>
+            <tbody>
+              {INSUFFICIENT_BALANCE_FIELDS.map((row) => (
+                <tr key={row.field} className="border-b border-outline-variant/20 align-top">
+                  <td className="py-2 pr-4"><Code>{row.field}</Code></td>
+                  <td className="py-2 pr-4 text-on-surface-variant">{row.value}</td>
+                  <td className="py-2 text-on-surface-variant">{row.audience}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          All four fields are <Code>null</Code> while a payment is <Code>processing</Code> and on any collection that
+          did not fail, so a customer who paid is never shown a balance message. This is the customer&apos;s wallet;
+          it is unrelated to a business&apos;s InfinityPay wallet being short for a payout.
+        </p>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          We report <Code>insufficient_balance</Code> only when the provider confirms it with a code we have
+          verified. A decline, timeout, expiry or unidentified cause keeps its own code and is never reported as a
+          balance problem.
+        </p>
+
+        <h3 className="text-base font-semibold text-on-surface mt-6 mb-2">In the create response</h3>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          A short balance is usually refused straight away, so it arrives in the response to the push itself. The
+          HTTP status is still <Code>202</Code>: read <Code>data.status</Code>.{" "}
+          <strong className="text-on-surface">No <Code>collection.failed</Code> webhook is sent for a push refused
+          here</strong>, so do not wait for one.
+        </p>
+        <CodeBlock language="json">{`{
+  "success": true,
+  "data": {
+    "collection_id": "3f2a8c1e-...",
+    "reference": "INV-2026-000412",
+    "recovery_reference": "H4K7N2Q9TW",
+    "status": "failed",
+    "message": "The customer does not have enough balance.",
+    "failure_reason_code": "insufficient_balance",
+    "failure_reason_message": "The customer does not have enough balance.",
+    "failure_customer_message_en": "${EN}",
+    "failure_customer_message_sw": "${SW}",
+    "amount": null,
+    "currency": null,
+    "next_action": null
+  }
+}`}</CodeBlock>
+
+        <h3 className="text-base font-semibold text-on-surface mt-6 mb-2">In the collection.failed webhook</h3>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          When the failure is learned after the push was accepted, the <Code>collection.failed</Code> delivery
+          carries the same fields. Prove it came from us as described under Webhooks above, and switch on{" "}
+          <Code>failure_reason_code</Code>, not on <Code>reason</Code>, which is older free text.
+        </p>
+        <CodeBlock language="json">{`{
+  "event": "collection.failed",
+  "merchant_code": "27048391",
+  "collection_id": "3f2a8c1e-...",
+  "reference": "INV-2026-000412",
+  "merchant_reference": "INV-2026-000412",
+  "recovery_reference": "H4K7N2Q9TW",
+  "amount": 5000.0,
+  "currency": "TZS",
+  "status": "failed",
+  "reason": "...",
+  "failure_reason_code": "insufficient_balance",
+  "failure_reason_message": "The customer does not have enough balance.",
+  "failure_customer_message_en": "${EN}",
+  "failure_customer_message_sw": "${SW}",
+  "failed_at": "2026-12-06T09:14:22Z",
+  "timestamp": "2026-12-06T09:14:22Z"
+}`}</CodeBlock>
+
+        <h3 className="text-base font-semibold text-on-surface mt-6 mb-2">In the status lookup</h3>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          <Code>GET /v1/collections/{"{collection_id}"}</Code> always returns the fields, however the failure
+          arrived. A failed payment is still a successful lookup: <Code>200</Code> with{" "}
+          <Code>&quot;status&quot;: &quot;failed&quot;</Code>. <Code>failed_at</Code> can be <Code>null</Code> for a
+          push refused straight away, so rely on <Code>status</Code>.
+        </p>
+        <CodeBlock language="json">{`{
+  "success": true,
+  "data": {
+    "collection_id": "3f2a8c1e-...",
+    "reference": "INV-2026-000412",
+    "recovery_reference": "H4K7N2Q9TW",
+    "status": "failed",
+    "amount": "5000.00",
+    "currency": "TZS",
+    "method": "wallet_push",
+    "provider_payment_status": null,
+    "failure_reason": "The customer does not have enough balance.",
+    "failure_reason_code": "insufficient_balance",
+    "failure_reason_message": "The customer does not have enough balance.",
+    "failure_customer_message_en": "${EN}",
+    "failure_customer_message_sw": "${SW}",
+    "failed_at": null,
+    "cancelled_at": null,
+    "created_at": "2026-12-06T09:14:20Z",
+    "updated_at": "2026-12-06T09:14:21Z",
+    "next_action": null
+  }
+}`}</CodeBlock>
+
+        <h3 className="text-base font-semibold text-on-surface mt-6 mb-2">What your captive portal must do</h3>
+        <ol className="list-decimal pl-5 space-y-2 text-sm text-on-surface-variant leading-relaxed">
+          <li>
+            <strong className="text-on-surface">Read the outcome on your server</strong>, from the create response,
+            the verified webhook or the status lookup.
+          </li>
+          <li>
+            <strong className="text-on-surface">Show the customer the localized message</strong>,{" "}
+            <Code>failure_customer_message_sw</Code> or <Code>failure_customer_message_en</Code>, as plain text,
+            never as HTML.
+          </li>
+          <li>
+            <strong className="text-on-surface">Stop waiting for that attempt.</strong> It is final: stop polling and
+            clear any &quot;waiting for approval&quot; spinner.
+          </li>
+          <li>
+            <strong className="text-on-surface">Keep the selected package on screen</strong>, so the customer can
+            top up and press pay again.
+          </li>
+          <li>
+            <strong className="text-on-surface">Never activate internet for a failed payment.</strong> Activate only
+            on <Code>collection.success</Code> or a status lookup that says <Code>successful</Code>.
+          </li>
+          <li>
+            <strong className="text-on-surface">Never retry the push automatically.</strong> A new attempt needs the
+            customer&apos;s own action and a new <Code>Idempotency-Key</Code>; the old key returns the old result.
+          </li>
+          <li>
+            <strong className="text-on-surface">Never put your API key in browser JavaScript.</strong> The portal
+            page asks your server, and your server calls InfinityPay.
+          </li>
+        </ol>
+        <Callout title="Using an InfinityPay payment link instead?">
+          The hosted payment page already does all of this. On insufficient balance it shows{" "}
+          <strong>Salio halitoshi</strong> with the Swahili message, stops checking, and offers{" "}
+          <strong>Try again</strong>, which starts a new attempt only when the customer taps it.
+        </Callout>
       </section>
 
       <section className="mb-12">
