@@ -93,14 +93,24 @@ def test_the_scan_actually_reads_the_migrations(check):
     assert sum(policies.values()) >= 50, "policy regex is broken"
 
 
-def test_policy_count_matches_the_live_database(check):
-    """64 in pg_policies, confirmed live. 83 was the comment bug."""
+def test_policy_count_matches_a_database_built_from_the_migrations(check):
+    """A parser regression check, not a security target.
+
+    56 is pg_policies in public on a database built from every migration
+    (scripts/build_test_database.py), cross-checked 2026-12-06. The parser
+    now tracks policies by name, so `drop policy` counts: the old
+    create-only count said 64 (correct when pinned on 2026-10-20) and kept
+    saying so after later migrations dropped policies. The real figure
+    before 20261206120000 was 61; that migration drops seven and adds two.
+
+    Whether production matches is a separate question this cannot answer.
+    """
     _created, _rls, policies = check._schema_facts()
 
-    assert sum(policies.values()) == 64, (
-        f"migrations now yield {sum(policies.values())} policies, not the 64 confirmed "
-        f"live. Either a policy changed - in which case re-verify against pg_policies "
-        f"and update this number - or the parser has regressed."
+    assert sum(policies.values()) == 56, (
+        f"migrations now yield {sum(policies.values())} policies, not 56. If a migration "
+        "changed policies, rebuild a test database, compare pg_policies and update this; "
+        "otherwise the parser has regressed."
     )
 
 
@@ -113,7 +123,7 @@ def test_every_created_table_has_rls_enabled(check):
     )
 
 
-def test_the_deny_all_tables_are_the_expected_nineteen(check):
+def test_the_deny_all_tables_are_the_expected_set(check):
     """RLS on with no policy denies every anon and authenticated request.
     That is the intended, stronger state for these - they are reached only
     by the service-role backend, which enforces merchant ownership in
@@ -131,6 +141,11 @@ def test_the_deny_all_tables_are_the_expected_nineteen(check):
         "api_request_logs",
         "checkout_orders",
         "idempotency_keys",
+        # Since 20261206120000. Their only policies were super-admin
+        # `for all` writes, which let a browser session edit balances and
+        # bank details past the API's MFA check and audit log. Super
+        # admins reach both through /v1/admin as service_role.
+        "ledger_accounts",
         # Added 2026-11-01 with the daily collection summary. Deny-all is
         # right: the sweep claims a day by inserting here, and nothing in
         # a browser has any business reading or writing which merchants
@@ -170,6 +185,8 @@ def test_the_deny_all_tables_are_the_expected_nineteen(check):
         "referral_commissions",
         "scheduler_leases",
         "selcom_webhook_events",
+        # Since 20261206120000; see ledger_accounts above.
+        "settlement_accounts",
         "sms_campaigns",
         "sms_messages",
         "sms_provider_events",

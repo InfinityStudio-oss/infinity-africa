@@ -158,7 +158,7 @@ def check_secret_name_drift() -> Result:
 
 
 def _schema_facts():
-    created, rls_on, policies = set(), set(), collections.Counter()
+    created, rls_on, named = set(), set(), set()
     for f in _sql_files():
         t = _strip_sql_comments(f.read_text(encoding="utf-8", errors="ignore"))
         for m in re.finditer(r"create\s+table(?:\s+if\s+not\s+exists)?\s+(?:public\.)?\"?([a-z0-9_]+)\"?", t, re.I):
@@ -167,10 +167,21 @@ def _schema_facts():
             rls_on.add(m.group(1).lower())
         # 'on' may sit on its own line after the policy name - a newline-blind
         # pattern here silently undercounts policies, which it did once.
-        for m in re.finditer(r"create\s+policy\s+.{1,200}?\son\s+(?:public\.)?\"?([a-z0-9_]+)\"?", t, re.I | re.S):
-            policies[m.group(1).lower()] += 1
+        # Tracked by (table, name) in file order, so `drop policy` removes
+        # the policy it names and a drop-then-create counts once.
+        for m in re.finditer(
+            r"(create|drop)\s+policy\s+(?:if\s+exists\s+)?(\"[^\"]+\"|[a-z0-9_]+)\s+on\s+(?:public\.)?\"?([a-z0-9_]+)\"?",
+            t,
+            re.I | re.S,
+        ):
+            key = (m.group(3).lower(), m.group(2).strip('"').lower())
+            if m.group(1).lower() == "create":
+                named.add(key)
+            else:
+                named.discard(key)
         for m in re.finditer(r"drop\s+table(?:\s+if\s+exists)?\s+(?:public\.)?\"?([a-z0-9_]+)\"?", t, re.I):
             created.discard(m.group(1).lower())
+    policies = collections.Counter(table for table, _name in named)
     return created, rls_on, policies
 
 
