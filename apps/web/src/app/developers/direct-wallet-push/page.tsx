@@ -175,7 +175,7 @@ const MIXX_SUCCESS_WEBHOOK = `{
 
 const MIXX_ROUTING: Array<{ payment: string; result: React.ReactNode }> = [
   {
-    payment: "Mixx by Yas, TZS 200 to TZS 999.99, opted in, enabled for the business",
+    payment: "Mixx by Yas, TZS 200 to TZS 999.99, opted in",
     result: (
       <>
         <Code>202</Code>, <Code>processing</Code>, with <Code>next_action</Code>. No push is sent.
@@ -187,7 +187,7 @@ const MIXX_ROUTING: Array<{ payment: string; result: React.ReactNode }> = [
     result: "A normal push, exactly as before. The opt-in changes nothing.",
   },
   {
-    payment: "Mixx by Yas, below TZS 1,000, not opted in or not enabled for the business",
+    payment: "Mixx by Yas, below TZS 1,000, not opted in",
     result: (
       <>
         The existing <Code>400 AMOUNT_BELOW_OPERATOR_MINIMUM</Code>.
@@ -638,12 +638,12 @@ export default function DirectWalletPushPage() {
           because the customer chooses their network when they pay. Sandbox keys run the same check and return the same response.
         </p>
         <p className="text-sm text-on-surface-variant leading-relaxed mt-3">
-          For Mixx by Yas between TZS 200 and TZS 1,000, a business that has the token route enabled can take the
+          For Mixx by Yas between TZS 200 and TZS 1,000, a request that opts in to the token route can take the
           payment without a push. See{" "}
           <a href="#mixx-below-1000" className="text-primary font-semibold hover:underline">
             Mixx by Yas: payments below TZS 1,000
           </a>
-          . Without it, the <Code>400</Code> above is what you get.
+          . Without the opt-in, the <Code>400</Code> above is what you get.
         </p>
       </section>
 
@@ -656,15 +656,10 @@ export default function DirectWalletPushPage() {
           package price does not change.
         </p>
 
-        <Callout tone="warning" title="Available to enabled businesses only">
-          This route is off by default and InfinityPay turns it on one business at a time. Until InfinityPay confirms
-          it is on for the business whose key you use, every request behaves exactly as before, including the{" "}
-          <Code>400 AMOUNT_BELOW_OPERATOR_MINIMUM</Code>, even with the opt-in. To request it, the business contacts
-          InfinityPay at{" "}
-          <a href="mailto:help@infinitypay.me" className="text-primary font-semibold hover:underline">
-            help@infinitypay.me
-          </a>
-          . Sandbox keys do not support it.
+        <Callout title="Available to every business, on request from your integration">
+          The route is open to every InfinityPay business with a live key. It applies only when your request includes{" "}
+          <Code>accepts_next_actions: [&quot;manual_ussd&quot;]</Code>; without it, every request behaves exactly as
+          before, including the <Code>400 AMOUNT_BELOW_OPERATOR_MINIMUM</Code>. Sandbox keys do not support it.
         </Callout>
 
         <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Which payments take this route</h3>
