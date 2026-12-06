@@ -10,7 +10,7 @@ export const metadata = {
 
 const EVENTS: Array<{ event: string; description: string; live: boolean }> = [
   { event: "collection.success", description: "A collection reached successful — the business wallet was credited. The only event safe to mark an order paid from.", live: true },
-  { event: "collection.failed", description: "A push or QR collection was declined, rejected, or timed out.", live: true },
+  { event: "collection.failed", description: "A push or QR collection that had been accepted was declined, expired, or found the customer's balance too low. Carries failure_reason_code and, for insufficient_balance, customer messages in English and Swahili. A push refused immediately is reported in the create response instead, not by this event.", live: true },
   { event: "collection.pending_review", description: "Held before crediting — the payer's phone matched the business's own registered phone (self-payment/\"own till\" risk). Requires Super Admin review.", live: true },
   { event: "collection.reversed", description: "A previously successful collection was reversed by the provider after settlement — the wallet credit was clawed back.", live: true },
   { event: "disbursement.success", description: "A payout was delivered.", live: true },

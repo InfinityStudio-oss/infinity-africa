@@ -127,6 +127,19 @@ export default function TransactionStatusApiPage() {
           page.
         </p>
         <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          To show the customer a ready-made message in English or Swahili, look the payment up with{" "}
+          <code className="font-mono text-xs">GET /v1/collections/{"{collection_id}"}</code> instead: it adds{" "}
+          <code className="font-mono text-xs">failure_customer_message_en</code> and{" "}
+          <code className="font-mono text-xs">failure_customer_message_sw</code>. See{" "}
+          <a
+            href="/developers/direct-wallet-push#insufficient-balance"
+            className="text-primary font-semibold hover:underline"
+          >
+            Insufficient customer balance
+          </a>
+          .
+        </p>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
           A payment that failed before it reached a provider has no transaction of its own, so the answer is built
           from the collection and returns{" "}
           <code className="font-mono text-xs">&quot;derived_from_collection&quot;: true</code>. Everything above

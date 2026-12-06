@@ -13,7 +13,7 @@ const ERRORS: Array<{ status: number; code: string; meaning: string }> = [
   { status: 404, code: "not_found", meaning: "The resource doesn't exist, or doesn't belong to your." },
   { status: 409, code: "conflict", meaning: "The request conflicts with the resource's current state (e.g. cancelling an already-paid link)." },
   { status: 409, code: "idempotency_key_reused", meaning: "The same Idempotency-Key was sent with a different request body." },
-  { status: 409, code: "insufficient_balance", meaning: "A disbursement amount exceeds your current available balance." },
+  { status: 409, code: "insufficient_balance", meaning: "A disbursement amount exceeds your current available balance. Not the same as a collection failing with failure_reason_code insufficient_balance, which means the customer's wallet was short." },
   { status: 422, code: "validation_error", meaning: "The request body failed validation — see error.details for the field-level breakdown." },
   { status: 500, code: "internal_error", meaning: "Something went wrong on InfinityPay's side. Safe to retry; contact us if it persists." },
 ];
