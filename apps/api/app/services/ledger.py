@@ -104,6 +104,14 @@ def _invalidate_display_after_ledger_write(merchant_id: uuid.UUID) -> None:
     invalidate_merchant_display(merchant_id)
 
 
+def invalidate_display_after_finalization(merchant_id: uuid.UUID) -> None:
+    """For payout_dispatch: finalize_payout posts its ledger entries inside
+    the database, so no posting function here ran to drop the display.
+    Kept in this module so the cache import stays out of the payout path
+    (tests/test_cache_never_reaches_money.py)."""
+    _invalidate_display_after_ledger_write(merchant_id)
+
+
 def _post_entries(client: Client, entries: list[dict]) -> list[dict]:
     """Posts a batch of ledger_entries and updates each account's cached
     balance atomically, via the post_ledger_entries Postgres function —
@@ -980,35 +988,60 @@ def post_payout_release(
     confirmed the outcome; see _assert_provider_did_not_already_pay on
     the withdrawal side for the same rule.
     """
+    posted = _post_entries(
+        client,
+        build_payout_release_entries(
+            client,
+            transaction_id=transaction_id,
+            merchant_id=merchant_id,
+            total_debit=total_debit,
+            currency=currency,
+            environment=environment,
+        ),
+    )
+    _invalidate_display_after_ledger_write(merchant_id)
+    return posted
+
+
+def build_payout_release_entries(
+    client: Client,
+    *,
+    transaction_id: uuid.UUID,
+    merchant_id: uuid.UUID,
+    total_debit: Decimal,
+    currency: str,
+    environment: str,
+) -> list[dict]:
+    """The entries post_payout_release posts, without posting them.
+
+    Payout finalization posts them inside the same database transaction
+    as the payout's status change (public.finalize_payout). Resolving the
+    accounts may create them; that is idempotent and moves no money.
+    """
     available_id = _payout_account(
         client, merchant_id=merchant_id, purpose=PAYOUT_AVAILABLE, currency=currency, environment=environment
     )
     reserved_id = _payout_account(
         client, merchant_id=merchant_id, purpose=PAYOUT_RESERVED, currency=currency, environment=environment
     )
-    posted = _post_entries(
-        client,
-        [
-            {
-                "transaction_id": str(transaction_id),
-                "ledger_account_id": str(reserved_id),
-                "direction": "debit",
-                "amount": str(total_debit),
-                "currency": currency,
-                "description": "Payout reservation released",
-            },
-            {
-                "transaction_id": str(transaction_id),
-                "ledger_account_id": str(available_id),
-                "direction": "credit",
-                "amount": str(total_debit),
-                "currency": currency,
-                "description": "Returned to payout wallet",
-            },
-        ],
-    )
-    _invalidate_display_after_ledger_write(merchant_id)
-    return posted
+    return [
+        {
+            "transaction_id": str(transaction_id),
+            "ledger_account_id": str(reserved_id),
+            "direction": "debit",
+            "amount": str(total_debit),
+            "currency": currency,
+            "description": "Payout reservation released",
+        },
+        {
+            "transaction_id": str(transaction_id),
+            "ledger_account_id": str(available_id),
+            "direction": "credit",
+            "amount": str(total_debit),
+            "currency": currency,
+            "description": "Returned to payout wallet",
+        },
+    ]
 
 
 def post_payout_settlement(
@@ -1034,6 +1067,34 @@ def post_payout_settlement(
     payout twice fails on the second attempt rather than inventing an
     outflow.
     """
+    posted = _post_entries(
+        client,
+        build_payout_settlement_entries(
+            client,
+            transaction_id=transaction_id,
+            merchant_id=merchant_id,
+            amount=amount,
+            currency=currency,
+            environment=environment,
+            fee_amount=fee_amount,
+        ),
+    )
+    _invalidate_display_after_ledger_write(merchant_id)
+    return posted
+
+
+def build_payout_settlement_entries(
+    client: Client,
+    *,
+    transaction_id: uuid.UUID,
+    merchant_id: uuid.UUID,
+    amount: Decimal,
+    currency: str,
+    environment: str,
+    fee_amount: Decimal = Decimal(0),
+) -> list[dict]:
+    """The entries post_payout_settlement posts, without posting them.
+    See build_payout_release_entries."""
     reserved_id = _payout_account(
         client, merchant_id=merchant_id, purpose=PAYOUT_RESERVED, currency=currency, environment=environment
     )
@@ -1088,7 +1149,4 @@ def post_payout_settlement(
                 "description": "Payout fee revenue",
             }
         )
-
-    posted = _post_entries(client, entries)
-    _invalidate_display_after_ledger_write(merchant_id)
-    return posted
+    return entries

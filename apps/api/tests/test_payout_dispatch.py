@@ -594,3 +594,101 @@ async def test_pausing_still_lets_reconciliation_finish(fake_client, world, prov
     counts = await sweep_payouts(fake_client)
 
     assert any(k.startswith("reconciled_") for k in counts), counts
+
+
+# --- interrupted dispatch and failed finalization ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_dispatch_is_never_sent_again(fake_client, world, provider):
+    """A `processing` payout that was already claimed (dispatch_attempts > 0)
+    and whose claim is old was interrupted after it may have reached the
+    provider. It is parked with the reserve held - never re-sent."""
+    merchant_id, payout = world
+    row = _payout(fake_client, payout["id"])
+    row["dispatch_attempts"] = 1
+    row["last_dispatched_at"] = "2020-01-01T00:00:00+00:00"
+    provider.result = _result("successful")
+
+    status = await dispatch_payout(fake_client, dict(row))
+
+    assert status == "needs_reconciliation"
+    assert provider.process_calls == []
+    assert _payout(fake_client, payout["id"])["failure_code"] == "dispatch_interrupted"
+    assert _bal(fake_client, "payout_reserved", merchant_id) == Decimal("51500.00")
+
+
+@pytest.mark.asyncio
+async def test_a_dispatch_claimed_moments_ago_is_left_alone(fake_client, world, provider):
+    """Another worker may still be waiting on the provider for it."""
+    from datetime import datetime, timezone
+
+    _merchant_id, payout = world
+    row = _payout(fake_client, payout["id"])
+    row["dispatch_attempts"] = 1
+    row["last_dispatched_at"] = datetime.now(timezone.utc).isoformat()
+
+    status = await dispatch_payout(fake_client, dict(row))
+
+    assert status == "processing"
+    assert provider.process_calls == []
+    assert _payout(fake_client, payout["id"])["status"] == "processing"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_finalization_parks_with_the_reserve_held(fake_client, world, provider, monkeypatch):
+    """The provider answered, recording it failed. The payout must not stay
+    `processing` (the next pass would treat it as interrupted anyway) and
+    must not be released: it is parked so the reconciler asks again."""
+    merchant_id, payout = world
+    provider.result = _result("successful", receipt="RCPT-1")
+
+    def _boom(_params):
+        raise RuntimeError("database refused")
+
+    monkeypatch.setattr(fake_client, "_finalize_payout", _boom)
+
+    status = await dispatch_payout(fake_client, payout)
+
+    assert status == "needs_reconciliation"
+    assert len(provider.process_calls) == 1
+    assert _payout(fake_client, payout["id"])["failure_code"] == "finalization_failed"
+    assert _bal(fake_client, "payout_reserved", merchant_id) == Decimal("51500.00")
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_converges_after_a_failed_finalization(fake_client, world, provider, monkeypatch):
+    merchant_id, payout = world
+    provider.result = _result("successful", receipt="RCPT-1")
+    real = fake_client._finalize_payout
+    monkeypatch.setattr(fake_client, "_finalize_payout", lambda _p: (_ for _ in ()).throw(RuntimeError("x")))
+    await dispatch_payout(fake_client, payout)
+    monkeypatch.setattr(fake_client, "_finalize_payout", real)
+
+    parked = _payout(fake_client, payout["id"])
+    status = await reconcile_payout(fake_client, dict(parked))
+
+    assert status == "successful"
+    assert provider.query_calls == [payout["provider_reference"]]
+    assert len(provider.process_calls) == 1
+    assert _bal(fake_client, "payout_reserved", merchant_id) == Decimal("0")
+
+
+def test_a_contradictory_late_answer_is_logged_not_applied(fake_client, world, monkeypatch):
+    """Declined after we settled: nothing moves, but it is an error log.
+
+    The logger is patched rather than read through caplog: other tests
+    leave `infinity.payouts` not propagating, which made caplog flaky."""
+    import app.services.payout_dispatch as module
+
+    errors: list[str] = []
+    monkeypatch.setattr(module.logger, "error", lambda msg, *args: errors.append(msg % args))
+    merchant_id, payout = world
+    row = _payout(fake_client, payout["id"])
+    row["status"] = "successful"
+
+    status = apply_provider_result(fake_client, payout=dict(row), result=_result("failed"))
+
+    assert status == "successful"
+    assert any("payout_outcome_contradiction" in e for e in errors)
+    assert _bal(fake_client, "payout_reserved", merchant_id) == Decimal("51500.00")

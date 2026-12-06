@@ -185,30 +185,30 @@ def test_a_merchant_with_no_webhook_url_gets_nothing(fake_client):
     assert _events(fake_client) == []
 
 
-def test_a_failed_webhook_never_unwinds_the_money(fake_client, monkeypatch):
-    """The emit is a courier. If queueing throws, the settlement that
-    already posted to the ledger must stand."""
+def test_a_refused_finalization_changes_nothing(fake_client, monkeypatch):
+    """Settlement, ledger, parent transaction and webhook are one database
+    transaction (finalize_payout). If it is refused, none of them happened:
+    the payout is still `processing`, the reserve still held, nothing is
+    queued - and the error reaches the caller instead of being swallowed,
+    so dispatch can park the payout for the reconciler."""
     _merchant_id, payout = _world(fake_client)
 
-    import app.services.payout_dispatch as module
+    def _boom(_params):
+        raise RuntimeError("database refused")
 
-    def _boom(*_args, **_kwargs):
-        raise RuntimeError("webhook table unavailable")
+    monkeypatch.setattr(fake_client, "_finalize_payout", _boom)
 
-    monkeypatch.setattr(module, "enqueue_webhook_event", _boom)
+    with pytest.raises(RuntimeError):
+        apply_provider_result(fake_client, payout=payout, result=_result("successful"))
 
-    status = apply_provider_result(
-        fake_client,
-        payout=payout,
-        result=_result("successful"),
-    )
-
-    assert status == "successful"
     balances = {
         a["purpose"]: Decimal(str(a["balance"]))
         for a in fake_client.table("ledger_accounts")._table.rows
     }
-    assert balances["payout_reserved"] == Decimal(0)
+    assert balances["payout_reserved"] == Decimal("1010.00")
+    row = next(r for r in fake_client.table("payouts")._table.rows if r["id"] == payout["id"])
+    assert row["status"] == "processing"
+    assert _events(fake_client) == []
 
 
 @pytest.mark.parametrize("event_name", ["payout.success", "payout.failed", "payout.reversed"])
