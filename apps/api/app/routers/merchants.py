@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, status
 from app.auth import require_role, require_super_admin
 from app.core.errors import NotFoundError, ValidationAPIError
 from app.core.pagination import PaginationParams, build_page_meta, pagination_params
+from app.core.url_safety import validate_outbound_url
 from app.database.session import get_supabase_admin
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.common import APIResponse
@@ -88,6 +89,11 @@ def update_merchant_profile(
     updates = payload.model_dump(mode="json", exclude_unset=True)
     if not updates:
         raise ValidationAPIError("No fields to update")
+    if updates.get("webhook_url"):
+        # Same save-time check as /v1/merchant/webhooks. Delivery checks
+        # again before sending, but this route skipped the save-time one,
+        # so an internal address was accepted here and only failed later.
+        updates["webhook_url"] = validate_outbound_url(updates["webhook_url"], field="Webhook URL")
 
     row = update_row(client, "merchants", merchant_id, updates)
     if not row:
