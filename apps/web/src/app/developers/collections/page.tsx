@@ -175,6 +175,18 @@ export default function CollectionsApiPage() {
           <Code>POST /v1/collections/selcom-pesa</Code> takes and returns the exact same shape — only the prompt
           message differs (&quot;Selcom Pesa prompt sent. Please approve in your Selcom Pesa app.&quot;).
         </p>
+        <p className="text-xs text-on-surface-variant leading-relaxed mt-3">
+          Mixx by Yas below TZS 1,000: for businesses that have it enabled, <Code>/wallet-push</Code> with{" "}
+          <Code>accepts_next_actions: [&quot;manual_ussd&quot;]</Code> returns a payment token and USSD instructions
+          instead of sending a push. See{" "}
+          <a
+            href="/developers/direct-wallet-push#mixx-below-1000"
+            className="text-primary font-semibold hover:underline"
+          >
+            Mixx by Yas: payments below TZS 1,000
+          </a>
+          .
+        </p>
       </section>
 
       <section className="mb-12">
