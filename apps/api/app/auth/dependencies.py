@@ -131,8 +131,12 @@ def require_role(*allowed_roles: UserRole):
     def _dependency(
         merchant_id: uuid.UUID,
         user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+        # Injected by FastAPI (it keys on the Request annotation, not the
+        # default); optional so direct calls keep their old signature.
+        request: Request = None,  # type: ignore[assignment]
     ) -> AuthenticatedUser:
         if is_super_admin(user):
+            enforce_super_admin_second_factor(user, request)
             return user
 
         membership = get_merchant_membership(merchant_id, user)
@@ -182,29 +186,44 @@ def require_super_admin(
         )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin access required")
 
-    if get_settings().require_super_admin_mfa and user.assurance_level != "aal2":
-        _audit_admin_denial(request=request, user=user)
-        notify_security_event(
-            get_supabase_admin(),
-            event="super_admin.mfa.required_block",
-            title="Admin access blocked: second factor missing",
-            actor_email=user.email,
-            actor_id=user.id,
-            ip_address=client_ip(request),
-            user_agent=request.headers.get("user-agent"),
-            extra={"Path": request.url.path, "Assurance level": user.assurance_level or "none"},
-            dedupe_key=str(user.id),
-        )
-        raise MfaRequiredError(
-            "Two-factor authentication is required for platform admin access. "
-            "Complete the verification step and try again."
-        )
-
+    enforce_super_admin_second_factor(user, request)
     return user
 
 
+def enforce_super_admin_second_factor(user: AuthenticatedUser, request: Request | None = None) -> None:
+    """Raise MfaRequiredError if REQUIRE_SUPER_ADMIN_MFA is on and this
+    (already confirmed) super admin's session is not aal2.
+
+    Called by require_super_admin AND by every place a super admin is let
+    past a merchant-scoped check (require_role, get_merchant_actor,
+    authorize_merchant_action). Before 2026-12-06 only the first did, so a
+    super admin's password alone - no second factor - could act on any
+    merchant through /v1/merchants/{id}/... and the flat routes, which is
+    most of what the admin console's second factor was meant to protect.
+    """
+    if not get_settings().require_super_admin_mfa or user.assurance_level == "aal2":
+        return
+    path = request.url.path if request is not None else None
+    _audit_admin_denial(request=request, user=user)
+    notify_security_event(
+        get_supabase_admin(),
+        event="super_admin.mfa.required_block",
+        title="Admin access blocked: second factor missing",
+        actor_email=user.email,
+        actor_id=user.id,
+        ip_address=client_ip(request) if request is not None else None,
+        user_agent=request.headers.get("user-agent") if request is not None else None,
+        extra={"Path": path or "(merchant-scoped route)", "Assurance level": user.assurance_level or "none"},
+        dedupe_key=str(user.id),
+    )
+    raise MfaRequiredError(
+        "Two-factor authentication is required for platform admin access. "
+        "Complete the verification step and try again."
+    )
+
+
 def _audit_admin_denial(
-    *, request: Request, user: AuthenticatedUser, action: str = "super_admin.mfa.required_block"
+    *, request: Request | None, user: AuthenticatedUser, action: str = "super_admin.mfa.required_block"
 ) -> None:
     """A real admin turned away for want of a second factor is worth a
     record — it is both a legitimate-user-locked-out signal and what a
@@ -218,9 +237,12 @@ def _audit_admin_denial(
                 "action": action,
                 "resource_type": "platform_admin",
                 "resource_id": str(user.id),
-                "ip_address": client_ip(request),
-                "user_agent": request.headers.get("user-agent"),
-                "metadata": {"path": request.url.path, "assurance_level": user.assurance_level or "none"},
+                "ip_address": client_ip(request) if request is not None else None,
+                "user_agent": request.headers.get("user-agent") if request is not None else None,
+                "metadata": {
+                    "path": request.url.path if request is not None else None,
+                    "assurance_level": user.assurance_level or "none",
+                },
             }
         ).execute()
     except Exception:  # noqa: BLE001, S110 — best-effort audit only
@@ -608,6 +630,7 @@ def get_merchant_actor(*allowed_roles: UserRole):
         if credentials:
             user = get_current_user(credentials)
             if is_super_admin(user):
+                enforce_super_admin_second_factor(user, request)
                 return MerchantActor(merchant_id=merchant_id, actor_type="user", actor_id=user.id)
 
             membership = get_merchant_membership(merchant_id, user)
@@ -773,6 +796,7 @@ def authorize_merchant_action(
     assert caller.user is not None  # guaranteed by get_authenticated_caller for actor_type == "user"
 
     if is_super_admin(caller.user):
+        enforce_super_admin_second_factor(caller.user)
         return
 
     membership = get_merchant_membership(merchant_id, caller.user)
