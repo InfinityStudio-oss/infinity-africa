@@ -31,6 +31,12 @@ Each test below drives the path a merchant actually has - `set role
 authenticated` with their own JWT claims - rather than the service role,
 because a test that runs as the owner proves nothing about RLS.
 
+**Since 20261206120000** that policy is dropped and `authenticated` has
+no write grant on api_keys at all, so the direct path is closed twice
+over. The trigger tests below still run, under `legacy_write_policy`,
+which recreates the old policy for the duration of a test: the trigger
+is the second line, and it has to hold if the policy ever comes back.
+
 **On grants:** this cluster is built by our migrations, which do not grant
 table privileges to `authenticated`; hosted Supabase does by default. The
 fixture grants them explicitly so the policy and the trigger are the only
@@ -86,7 +92,31 @@ def admin():
         )
         cur.execute("grant usage on schema public to authenticated")
     yield conn
+    # Leave the shared test database as the migrations left it, so tests
+    # that pin the real grant set do not depend on running order.
+    with conn.cursor() as cur:
+        cur.execute(
+            "revoke select, insert, update, delete on public.api_keys, "
+            "public.merchant_payout_settings from authenticated"
+        )
     conn.close()
+
+
+_LEGACY_POLICY = "merchant admins and developers can manage their api keys"
+
+
+@pytest.fixture
+def legacy_write_policy(admin):
+    """The `for all` policy 20261206120000 dropped, back for one test."""
+    with admin.cursor() as cur:
+        cur.execute(
+            f'create policy "{_LEGACY_POLICY}" on public.api_keys for all '
+            "using (public.current_user_merchant_role(merchant_id) in ('MERCHANT_ADMIN', 'DEVELOPER')) "
+            "with check (public.current_user_merchant_role(merchant_id) in ('MERCHANT_ADMIN', 'DEVELOPER'))"
+        )
+    yield
+    with admin.cursor() as cur:
+        cur.execute(f'drop policy if exists "{_LEGACY_POLICY}" on public.api_keys')
 
 
 @pytest.fixture
@@ -171,15 +201,29 @@ def _key(admin, key_id):
     return {"key_type": row[0], "scopes": row[1], "environment": row[2], "status": row[3]}
 
 
-# --- the merchant really can reach the row (so the rest means something) -----
+# --- the direct write path is closed ----------------------------------------
 
 
-def test_the_rls_policy_does_let_a_merchant_admin_write_their_own_key(admin, merchant):
-    """Establishes the premise before testing the controls.
+def test_a_merchant_cannot_write_their_own_key_directly(admin, merchant):
+    """The current posture. Even with hosted Supabase's table grants put
+    back (the fixture does), there is no write policy, so RLS lets the
+    merchant's update reach no rows."""
+    merchant_id, user_id, key_id = merchant
 
-    If this failed, every test below would pass for the wrong reason -
-    they would be proving that the merchant cannot reach the table at
-    all, rather than that the guards hold when they can.
+    _attempt(admin, user_id, "update public.api_keys set name = 'renamed by merchant' where id = %s", (key_id,))
+    _attempt(admin, user_id, "update public.api_keys set key_type = 'payout' where id = %s", (key_id,))
+
+    with admin.cursor() as cur:
+        cur.execute("select name, key_type from public.api_keys where id = %s", (key_id,))
+        assert cur.fetchone() == ("Test key", "standard")
+
+
+def test_the_legacy_policy_does_let_a_merchant_admin_write_their_own_key(admin, merchant, legacy_write_policy):
+    """Establishes the premise for the trigger tests below.
+
+    If this failed, they would pass for the wrong reason - proving the
+    merchant cannot reach the table at all, rather than that the trigger
+    holds when they can.
     """
     merchant_id, user_id, key_id = merchant
 
@@ -196,7 +240,7 @@ def test_the_rls_policy_does_let_a_merchant_admin_write_their_own_key(admin, mer
 # --- control 1: a merchant cannot promote a key to payout --------------------
 
 
-def test_a_merchant_cannot_promote_their_own_key_to_payout(admin, merchant):
+def test_a_merchant_cannot_promote_their_own_key_to_payout(admin, merchant, legacy_write_policy):
     """The direct-write version of the escalation. No API, no rotation -
     just a merchant admin's own JWT against the table."""
     merchant_id, user_id, key_id = merchant
@@ -210,7 +254,7 @@ def test_a_merchant_cannot_promote_their_own_key_to_payout(admin, merchant):
     assert _key(admin, key_id)["key_type"] == "standard"
 
 
-def test_a_merchant_cannot_insert_a_payout_key_from_nothing(admin, merchant):
+def test_a_merchant_cannot_insert_a_payout_key_from_nothing(admin, merchant, legacy_write_policy):
     """Promotion blocked, so the next thing to try is creating one."""
     merchant_id, user_id, _key_id = merchant
     suffix = uuid.uuid4().hex[:8]
@@ -229,7 +273,7 @@ def test_a_merchant_cannot_insert_a_payout_key_from_nothing(admin, merchant):
     assert "PAYOUT_NOT_ENABLED" in str(error), str(error)
 
 
-def test_a_merchant_cannot_switch_a_payout_key_to_an_unenabled_environment(admin, merchant):
+def test_a_merchant_cannot_switch_a_payout_key_to_an_unenabled_environment(admin, merchant, legacy_write_policy):
     """Sandbox granted, live not. The trigger watches `environment` as
     well as `key_type` for exactly this move."""
     merchant_id, user_id, key_id = merchant
@@ -255,7 +299,7 @@ def test_a_merchant_cannot_switch_a_payout_key_to_an_unenabled_environment(admin
     assert _key(admin, key_id)["environment"] == "sandbox"
 
 
-def test_the_promotion_succeeds_once_a_super_admin_has_enabled_it(admin, merchant):
+def test_the_promotion_succeeds_once_a_super_admin_has_enabled_it(admin, merchant, legacy_write_policy):
     """The control is a gate, not a wall - otherwise it would be
     indistinguishable from the feature being broken."""
     merchant_id, user_id, key_id = merchant
@@ -359,7 +403,7 @@ def test_a_merchant_cannot_raise_their_own_daily_limit(admin, merchant):
 # --- control 3: the scopes write lands, and authentication makes it inert ----
 
 
-def test_a_direct_scopes_write_does_land_which_is_why_auth_must_narrow(admin, merchant):
+def test_a_direct_scopes_write_does_land_which_is_why_auth_must_narrow(admin, merchant, legacy_write_policy):
     """The honest half of the story.
 
     `scopes` is not in the trigger's column list, so this write succeeds
