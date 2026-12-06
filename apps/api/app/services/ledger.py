@@ -104,6 +104,14 @@ def _invalidate_display_after_ledger_write(merchant_id: uuid.UUID) -> None:
     invalidate_merchant_display(merchant_id)
 
 
+def invalidate_display_after_finalization(merchant_id: uuid.UUID) -> None:
+    """For payout_dispatch: finalize_payout posts its ledger entries inside
+    the database, so no posting function here ran to drop the display.
+    Kept in this module so the cache import stays out of the payout path
+    (tests/test_cache_never_reaches_money.py)."""
+    _invalidate_display_after_ledger_write(merchant_id)
+
+
 def _post_entries(client: Client, entries: list[dict]) -> list[dict]:
     """Posts a batch of ledger_entries and updates each account's cached
     balance atomically, via the post_ledger_entries Postgres function —

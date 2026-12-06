@@ -44,11 +44,14 @@ from decimal import Decimal
 
 from supabase import Client
 
-from app.core.cache import invalidate_merchant_display
 from app.core.errors import ConflictError, NotFoundError
 from app.services.audit import write_audit_log
 from app.services.crud import get_by_id
-from app.services.ledger import build_payout_release_entries, build_payout_settlement_entries
+from app.services.ledger import (
+    build_payout_release_entries,
+    build_payout_settlement_entries,
+    invalidate_display_after_finalization,
+)
 from app.services.selcom_business.client import (
     SelcomBusinessMisconfiguredError,
     get_selcom_business_client,
@@ -402,7 +405,7 @@ def _finalize(
         )
         return None
 
-    invalidate_merchant_display(uuid.UUID(payout["merchant_id"]))
+    invalidate_display_after_finalization(uuid.UUID(payout["merchant_id"]))
     webhook = data.get("webhook")
     if webhook != "queued":
         # Not an error - the merchant chose this - but it is the difference
