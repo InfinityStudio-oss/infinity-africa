@@ -58,6 +58,7 @@ from app.services.collections_api import (
 )
 from app.services.crud import insert_row
 from app.services.dynamic_qr import execute_qr_collection
+from app.services.failure_reasons import failure_fields_for_row
 from app.services.idempotency import run_idempotent
 from app.services.manual_ussd import (
     MESSAGE as MANUAL_USSD_MESSAGE,
@@ -178,11 +179,21 @@ def _wallet_push_idempotency_payload(payload: CollectionWalletPushCreateRequest)
     return dumped
 
 
+def _failure_body(collection: dict) -> dict:
+    """The failure fields for a create response: only when the attempt has
+    already failed in this response. A push that is still processing has
+    no outcome yet, and saying anything here would be a guess."""
+    if collection.get("status") != "failed":
+        return {}
+    return failure_fields_for_row(collection)
+
+
 def _status_response(row: dict, client=None) -> CollectionStatusResponse:
     # Read from our own stored order, never from Selcom: a status poll
     # must not cost a provider call. None for every non-manual collection.
     next_action = next_action_for_collection(client, row) if client is not None else None
     return CollectionStatusResponse(
+        **failure_fields_for_row(row),
         next_action=next_action,
         collection_id=uuid.UUID(row["id"]),
         reference=row.get("merchant_reference"),
@@ -193,8 +204,6 @@ def _status_response(row: dict, client=None) -> CollectionStatusResponse:
         method=to_external_method(row.get("method")),
         provider_payment_status=row.get("provider_payment_status"),
         failure_reason=row.get("failure_reason"),
-        failure_reason_code=row.get("failure_reason_code"),
-        failure_reason_message=row.get("failure_reason_message"),
         failed_at=row.get("failed_at"),
         cancelled_at=row.get("cancelled_at"),
         created_at=row["created_at"],
@@ -343,6 +352,7 @@ async def create_wallet_push_collection(
                 "amount": str(collection["amount"]),
                 "currency": collection["currency"],
                 "next_action": collection.get("next_action"),
+                **_failure_body(collection),
             }
             return status.HTTP_202_ACCEPTED, body
 
@@ -381,6 +391,7 @@ async def create_wallet_push_collection(
             "recovery_reference": collection.get("recovery_reference"),
             "status": to_external_status(collection["status"]),
             "message": message,
+            **_failure_body(collection),
         }
         return status.HTTP_202_ACCEPTED, body
 
@@ -456,6 +467,7 @@ async def create_selcom_pesa_collection(
             "recovery_reference": collection.get("recovery_reference"),
             "status": to_external_status(collection["status"]),
             "message": message,
+            **_failure_body(collection),
         }
         return status.HTTP_202_ACCEPTED, body
 

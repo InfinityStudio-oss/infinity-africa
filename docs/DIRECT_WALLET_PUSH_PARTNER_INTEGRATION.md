@@ -409,7 +409,11 @@ Inspect attempts at `GET /v1/merchant/webhook-events`.
 ## Failure reason codes
 
 `failure_reason_code` is a closed set, safe to `switch` on.
-`failure_reason_message` is a sentence you may show a user.
+`failure_reason_message` is a sentence about the payment, written for the
+merchant (for example "The customer does not have enough balance."). To
+show the **customer** something, use `failure_customer_message_en` /
+`failure_customer_message_sw` where they are set; see
+[Insufficient customer balance](#insufficient-customer-balance-captive-portals).
 
 | Code | Meaning |
 |---|---|
@@ -424,6 +428,144 @@ Inspect attempts at `GET /v1/merchant/webhook-events`.
 | `unknown_provider_error` | Cause not identifiable |
 
 Handle unknown codes gracefully — the set can grow.
+
+## Insufficient customer balance (captive portals)
+
+When the customer's mobile-money wallet cannot cover the payment, the
+collection fails with:
+
+| Field | Value |
+|---|---|
+| `status` | `failed` |
+| `failure_reason_code` | `insufficient_balance` |
+| `failure_reason_message` | `The customer does not have enough balance.` (for the merchant) |
+| `failure_customer_message_en` | `You do not have enough balance to complete this payment. Please top up your mobile-money wallet and try again.` |
+| `failure_customer_message_sw` | `Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.` |
+
+This is not the same as a merchant's InfinityPay wallet being short for a
+withdrawal or payout. That is an API error on the payout call, with its
+own `insufficient_balance` error code in the error envelope, and has
+nothing to do with a customer's payment.
+
+We report `insufficient_balance` only when the provider has confirmed it
+with a code we have verified. A decline, an expiry or a cause we cannot
+identify keeps its own code (`provider_declined`, `expired`,
+`unknown_provider_error`) and is never reported as a balance problem.
+
+`failure_customer_message_en` and `failure_customer_message_sw` are set
+only for codes that have customer wording; today that is
+`insufficient_balance` alone. For every other code they are `null`: show
+your own generic message.
+
+### Where you receive it
+
+**In the create response**, when the provider refuses the push straight
+away. This is the usual case for a short balance. No `collection.failed`
+webhook is sent for a push that fails here, so read this response.
+
+```json
+{
+  "success": true,
+  "data": {
+    "collection_id": "3f2a...",
+    "reference": "INV-2026-000412",
+    "recovery_reference": "H4K7N2Q9TW",
+    "status": "failed",
+    "message": "The customer does not have enough balance.",
+    "failure_reason_code": "insufficient_balance",
+    "failure_reason_message": "The customer does not have enough balance.",
+    "failure_customer_message_en": "You do not have enough balance to complete this payment. Please top up your mobile-money wallet and try again.",
+    "failure_customer_message_sw": "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.",
+    "amount": null,
+    "currency": null,
+    "next_action": null
+  }
+}
+```
+
+The HTTP status is still `202`. When the response says `processing`, the
+four failure fields are `null`: the outcome is not known yet, and a
+`processing` push is never a payment.
+
+**In the `collection.failed` webhook**, when the failure is learned after
+the push was accepted (through the provider's verified callback or our own
+status check):
+
+```json
+{
+  "event": "collection.failed",
+  "merchant_code": "27048391",
+  "collection_id": "3f2a...",
+  "reference": "INV-2026-000412",
+  "merchant_reference": "INV-2026-000412",
+  "recovery_reference": "H4K7N2Q9TW",
+  "amount": 5000.0,
+  "currency": "TZS",
+  "status": "failed",
+  "reason": "...",
+  "failure_reason_code": "insufficient_balance",
+  "failure_reason_message": "The customer does not have enough balance.",
+  "failure_customer_message_en": "You do not have enough balance to complete this payment. Please top up your mobile-money wallet and try again.",
+  "failure_customer_message_sw": "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.",
+  "failed_at": "2026-12-06T09:14:22Z",
+  "timestamp": "2026-12-06T09:14:22Z"
+}
+```
+
+Verify it as described in [Proving a webhook came from us](#proving-a-webhook-came-from-us).
+Switch on `failure_reason_code`, not on `reason`: `reason` is older free
+text, kept for existing integrations.
+
+**In `GET /v1/collections/{collection_id}`**, always, whichever way the
+failure arrived. A failed payment is still a successful lookup: `200`
+with `"status": "failed"`.
+
+```json
+{
+  "success": true,
+  "data": {
+    "collection_id": "3f2a...",
+    "reference": "INV-2026-000412",
+    "recovery_reference": "H4K7N2Q9TW",
+    "status": "failed",
+    "amount": "5000.00",
+    "currency": "TZS",
+    "method": "wallet_push",
+    "provider_payment_status": null,
+    "failure_reason": "The customer does not have enough balance.",
+    "failure_reason_code": "insufficient_balance",
+    "failure_reason_message": "The customer does not have enough balance.",
+    "failure_customer_message_en": "You do not have enough balance to complete this payment. Please top up your mobile-money wallet and try again.",
+    "failure_customer_message_sw": "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.",
+    "failed_at": null,
+    "cancelled_at": null,
+    "created_at": "2026-12-06T09:14:20Z",
+    "updated_at": "2026-12-06T09:14:21Z",
+    "next_action": null
+  }
+}
+```
+
+Payments that failed before this mapping existed are reported the same way
+here, even though their webhook said `provider_declined` at the time.
+
+### What your captive portal should do
+
+1. **Read the outcome on your server**, from the create response, the
+   verified `collection.failed` webhook or the status lookup.
+2. **Show the customer the localized message**: `failure_customer_message_sw`
+   or `failure_customer_message_en`, as text, not HTML.
+3. **Stop waiting for that attempt.** It is final. Stop polling and clear
+   any "waiting for approval" spinner.
+4. **Keep the selected package on screen**, so the customer can top up and
+   press pay again.
+5. **Never activate internet for a failed payment.** Activate only on
+   `collection.success` or a status lookup that says `successful`.
+6. **Never retry the push automatically.** A new attempt needs the
+   customer's own action, and it is a new request with a **new**
+   `Idempotency-Key`. Reusing the old key returns the old, failed result.
+7. **Never put your API key in browser JavaScript.** The portal page asks
+   your server, and your server calls InfinityPay.
 
 ## A push does not stay pending forever
 

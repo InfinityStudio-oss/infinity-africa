@@ -58,6 +58,23 @@ _MESSAGES: Final[dict[str, str]] = {
     UNKNOWN: "The payment could not be completed.",
 }
 
+# Sentences for the CUSTOMER, in English and Swahili, for a billing
+# system's captive portal or our own payment page. A separate table from
+# _MESSAGES on purpose: those are written about the customer for a
+# merchant to read ("The customer does not have enough balance."), and are
+# already shown on dashboards and sent in webhooks, so they stay as they are.
+#
+# Only codes where a customer can act on the answer get one. Every other
+# code returns null, and the caller shows its own generic wording; that is
+# better than telling a customer something we cannot stand behind.
+_CUSTOMER_MESSAGES: Final[dict[str, tuple[str, str]]] = {
+    INSUFFICIENT_BALANCE: (
+        "You do not have enough balance to complete this payment. "
+        "Please top up your mobile-money wallet and try again.",
+        "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.",
+    ),
+}
+
 # Confirmed terminal payment_status values — the same set
 # checkout_reconciliation.py already treats as terminal failures.
 _BY_PAYMENT_STATUS: Final[dict[str, str]] = {
@@ -115,14 +132,21 @@ def normalize_failure_reason(
     change without notice and is not ours to forward.
     """
     status_key = (payment_status or "").strip().upper()
+    result_key = (resultcode or "").strip()
     if status_key in _BY_PAYMENT_STATUS:
         code = _BY_PAYMENT_STATUS[status_key]
+        # REJECTED names no cause. A resultcode that does name one is the
+        # more specific answer, the same rule refine_stored_reason applies
+        # at read time; without this, the order the fields happen to arrive
+        # in would decide what a partner is told. A status that names its
+        # own cause (cancelled, expired, reversed) still wins.
+        if code == PROVIDER_DECLINED and result_key in _BY_RESULTCODE:
+            code = _BY_RESULTCODE[result_key]
         return code, _MESSAGES[code]
 
     # Checked before the generic resultcode fallback at the bottom, and
     # before internal_reason, because a provider code that names the
     # cause beats a reason this platform inferred without one.
-    result_key = (resultcode or "").strip()
     if result_key in _BY_RESULTCODE:
         code = _BY_RESULTCODE[result_key]
         return code, _MESSAGES[code]
@@ -186,6 +210,76 @@ def refine_stored_reason(
     if stored:
         return stored, message_for(stored)
     return None, None
+
+
+# Internal collection statuses that can carry a failure reason.
+_FAILURE_STATUSES: Final = frozenset({"failed", "cancelled", "reversed"})
+
+
+def customer_messages_for(reason_code: str | None) -> tuple[str | None, str | None]:
+    """(english, swahili) for the customer, or (None, None) when this code
+    has no customer wording. Never falls back to another code's text."""
+    pair = _CUSTOMER_MESSAGES.get((reason_code or "").strip().lower())
+    return pair if pair else (None, None)
+
+
+def failure_fields_for_row(row: dict) -> dict[str, str | None]:
+    """The failure fields every outward surface shows for a collection row:
+    the status lookup, the create response, the webhook and the payment
+    page. One function so they cannot drift apart.
+
+    The code is refined at read time (see refine_stored_reason), so a row
+    stored as `provider_declined` before resultcode 9009 was mapped still
+    reads `insufficient_balance` here. All values are None for a row that
+    records no failure, and for a row whose status is not a failure: a
+    collection we expired that then completed late can still carry the
+    expiry's fields, and a customer who paid must never be shown "not
+    enough balance". Nothing in this dict ever comes from the provider's
+    own text.
+    """
+    status = row.get("status")
+    if status is not None and status not in _FAILURE_STATUSES:
+        return {
+            "failure_reason_code": None,
+            "failure_reason_message": None,
+            "failure_customer_message_en": None,
+            "failure_customer_message_sw": None,
+        }
+    code, message = refine_stored_reason(
+        failure_reason_code=row.get("failure_reason_code"),
+        provider_resultcode=row.get("provider_resultcode"),
+    )
+    customer_en, customer_sw = customer_messages_for(code)
+    return {
+        "failure_reason_code": code,
+        "failure_reason_message": message,
+        "failure_customer_message_en": customer_en,
+        "failure_customer_message_sw": customer_sw,
+    }
+
+
+GENERIC_CUSTOMER_FAILURE: Final = "This payment could not be completed."
+
+
+def public_failure_fields(row: dict, *, default_message: str = GENERIC_CUSTOMER_FAILURE) -> dict[str, str | None]:
+    """The failure fields for the public payment page, which the CUSTOMER
+    reads in a browser: the code, both customer sentences and `message`.
+
+    `message` is the English customer sentence when there is one, else the
+    normalized sentence, else `default_message`. It is never the provider's
+    own text: older rows can hold that in failure_reason/provider_message,
+    and neither is read here.
+    """
+    failure = failure_fields_for_row(row)
+    message = (
+        failure["failure_customer_message_en"] or failure["failure_reason_message"] or default_message
+    )
+    return {
+        "message": message,
+        "failure_reason_code": failure["failure_reason_code"],
+        "failure_customer_message_en": failure["failure_customer_message_en"],
+        "failure_customer_message_sw": failure["failure_customer_message_sw"],
+    }
 
 
 def all_reason_codes() -> list[str]:
