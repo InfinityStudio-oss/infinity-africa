@@ -126,11 +126,11 @@ export default function WebhooksPage() {
             </tbody>
           </table>
         </div>
-        <Callout tone="warning" title="Mark an order paid only on collection.successful">
+        <Callout tone="warning" title="Mark an order paid only on collection.success">
           Never mark an order paid from a wallet-push prompt being sent, a QR/token being generated,
           or a resultcode of <code className="font-mono text-xs">000</code> on the initial push response — all of
           those only mean the provider <em>accepted the request</em>, not that the customer paid. Wait for{" "}
-          <code className="font-mono text-xs">collection.successful</code> (webhook) or poll{" "}
+          <code className="font-mono text-xs">collection.success</code> (webhook) or poll{" "}
           <code className="font-mono text-xs">GET /v1/collections/{"{id}"}</code> until{" "}
           <code className="font-mono text-xs">status</code> is <code className="font-mono text-xs">successful</code>.
         </Callout>
@@ -139,7 +139,7 @@ export default function WebhooksPage() {
       <section className="mb-12">
         <h2 className="text-xl font-semibold text-on-surface mb-3">Payload shape</h2>
         <CodeBlock language="json — POST to your webhook_url">{`{
-  "event": "collection.successful",
+  "event": "collection.success",
   "merchant_code": "27048391",
   "collection_id": "col_xxxxx",
   "transaction_id": "txn_xxxxx",
@@ -163,7 +163,7 @@ export default function WebhooksPage() {
         <p className="text-xs text-on-surface-variant leading-relaxed mt-3">
           <code className="font-mono text-xs bg-surface-container-low px-1.5 py-0.5 rounded">fee</code>/<code className="font-mono text-xs bg-surface-container-low px-1.5 py-0.5 rounded">net_amount</code> are
           only present once a fee has actually been calculated (i.e. from{" "}
-          <code className="font-mono text-xs">collection.successful</code>/<code className="font-mono text-xs">collection.reversed</code> onward)
+          <code className="font-mono text-xs">collection.success</code>/<code className="font-mono text-xs">collection.reversed</code> onward)
           — never fabricated for an event where no fee exists yet.
         </p>
       </section>

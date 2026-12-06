@@ -301,7 +301,7 @@ async def create_wallet_push_collection(
     `202`/`"processing"` response means the prompt was sent, **not**
     that payment succeeded — never mark an order paid from this
     response; poll GET /v1/collections/{collection_id} or wait for the
-    `collection.successful` webhook.
+    `collection.success` webhook.
 
     Opt-in: `accepts_next_actions: ["manual_ussd"]`. For a Mixx by Yas
     number paying from TZS 200 to below TZS 1,000, where the route is

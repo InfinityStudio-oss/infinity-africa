@@ -28,9 +28,10 @@ describe("WebhooksPage", () => {
     expect(screen.getAllByText(/timingSafeEqual|compare_digest/).length).toBe(2);
   });
 
-  it("warns not to mark an order paid before collection.successful", () => {
+  it("warns not to mark an order paid before collection.success", () => {
     render(<WebhooksPage />);
 
-    expect(screen.getByText(/Mark an order paid only on collection\.successful/)).toBeInTheDocument();
+    expect(screen.getByText(/Mark an order paid only on collection\.success$/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("collection.successful");
   });
 });

@@ -24,6 +24,7 @@ describe("GoLiveChecklistPage", () => {
   it("states the order-paid rule matches the webhooks page", () => {
     render(<GoLiveChecklistPage />);
 
-    expect(screen.getAllByText(/collection\.successful/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/collection\.success\b/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("collection.successful");
   });
 });

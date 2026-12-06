@@ -17,7 +17,7 @@ What InfinityPay sends
 POST, with a JSON body and these headers:
 
     Content-Type: application/json
-    X-Infinity-Event: collection.successful
+    X-Infinity-Event: collection.success
     X-Infinity-Delivery: 6f1c... (UUID; the stable identifier for this delivery)
     X-Infinity-Timestamp: 1792486252 (unix seconds)
     X-Infinity-Signature: <64 hex chars>   # only when a signing secret is configured
@@ -119,7 +119,7 @@ def handle_delivery(
     secret: str,
     store: DeliveryStore,
     activate: Callable[[dict[str, Any]], None],
-    expected_merchant_id: str,
+    expected_merchant_code: str,
     now: float | None = None,
 ) -> int:
     """Verify, deduplicate and act on one delivery. Returns an HTTP status.
@@ -158,10 +158,10 @@ def handle_delivery(
     # 2. Only act on what you are expecting. An authentic event for another
     #    merchant, a different currency, or a payment that has not actually
     #    succeeded must not activate anything.
-    if headers.get("X-Infinity-Event") != "collection.successful":
+    if headers.get("X-Infinity-Event") != "collection.success":
         # Authentic, just not an event this handler acts on.
         return 200
-    if str(payload.get("merchant_id") or "") != expected_merchant_id:
+    if str(payload.get("merchant_code") or "") != expected_merchant_code:
         return 400
     if str(payload.get("status") or "").lower() != "successful":
         return 200
@@ -188,7 +188,7 @@ def handle_delivery(
             "reference": reference,
             "amount": amount,
             "currency": payload.get("currency"),
-            "merchant_id": payload.get("merchant_id"),
+            "merchant_code": payload.get("merchant_code"),
         }
     )
     return 200
