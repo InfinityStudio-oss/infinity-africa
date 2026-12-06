@@ -782,3 +782,137 @@ describe("PaymentForm Mixx by Yas token fallback", () => {
     expect(fetchMock.mock.calls.length).toBe(callsAfterDeadline);
   });
 });
+
+describe("PaymentForm insufficient balance", () => {
+  const SW_MESSAGE = "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.";
+  const EN_MESSAGE =
+    "You do not have enough balance to complete this payment. Please top up your mobile-money wallet and try again.";
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function failedPay(overrides: Record<string, unknown> = {}) {
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          collection_id: "col-ib",
+          method: "WALLET_PUSH",
+          status: "failed",
+          message: EN_MESSAGE,
+          qr: null,
+          payment_token: null,
+          payment_gateway_url: null,
+          failure_reason_code: "insufficient_balance",
+          failure_customer_message_en: EN_MESSAGE,
+          failure_customer_message_sw: SW_MESSAGE,
+          ...overrides,
+        },
+      }),
+    };
+  }
+
+  it("shows the Swahili title and message when the push is refused outright", async () => {
+    fetchMock.mockResolvedValueOnce(failedPay());
+
+    render(<PaymentForm slug="test-slug" link={{ ...link, customer_phone: "255754000111" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Pay by Mobile Money Push/ }));
+
+    const title = await screen.findByText("Salio halitoshi");
+    expect(title).toHaveAttribute("lang", "sw");
+    expect(screen.getByText(SW_MESSAGE)).toHaveAttribute("lang", "sw");
+    expect(screen.queryByText(/Pending/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Payment successful/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Processing your payment")).not.toBeInTheDocument();
+    // The retry button stays English and outside the Swahili block.
+    expect(screen.getByRole("button", { name: "Try again" })).not.toHaveAttribute("lang");
+  });
+
+  it("never retries by itself: a new attempt needs the customer's own click", async () => {
+    fetchMock.mockResolvedValueOnce(failedPay());
+
+    render(<PaymentForm slug="test-slug" link={{ ...link, customer_phone: "255754000111" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Pay by Mobile Money Push/ }));
+    await screen.findByText("Salio halitoshi");
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    // Back to the method choice, with the package still on screen and no
+    // second request sent.
+    expect(screen.getByText("Choose how you want to pay")).toBeInTheDocument();
+    expect(screen.getByText("TZS 25,000.00")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows it when the failure arrives while polling, and stops polling", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: {
+              collection_id: "col-ib",
+              method: "WALLET_PUSH",
+              status: "pending",
+              message: "Payment prompt sent. Please approve on your phone.",
+              qr: null,
+              payment_token: null,
+              payment_gateway_url: null,
+            },
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: {
+              status: "failed",
+              message: EN_MESSAGE,
+              failure_reason_code: "insufficient_balance",
+              failure_customer_message_en: EN_MESSAGE,
+              failure_customer_message_sw: SW_MESSAGE,
+            },
+          }),
+        });
+
+      render(<PaymentForm slug="test-slug" link={{ ...link, customer_phone: "255754000111" }} />);
+      fireEvent.click(screen.getByRole("button", { name: /Pay by Mobile Money Push/ }));
+      await vi.waitFor(() =>
+        expect(screen.getByText("Payment prompt sent. Please approve on your phone.")).toBeInTheDocument(),
+      );
+
+      await vi.advanceTimersByTimeAsync(3000);
+      await vi.waitFor(() => expect(screen.getByText("Salio halitoshi")).toBeInTheDocument());
+      expect(screen.getByText(SW_MESSAGE)).toBeInTheDocument();
+
+      // Terminal: no further status checks.
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders server text as text, never as markup", async () => {
+    fetchMock.mockResolvedValueOnce(
+      failedPay({ failure_reason_code: "provider_declined", message: "<b>declined</b><img src=x onerror=alert(1)>" }),
+    );
+
+    const { container } = render(<PaymentForm slug="test-slug" link={{ ...link, customer_phone: "255754000111" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Pay by Mobile Money Push/ }));
+
+    await screen.findByText("<b>declined</b><img src=x onerror=alert(1)>");
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.querySelector("img[src='x']")).toBeNull();
+  });
+});

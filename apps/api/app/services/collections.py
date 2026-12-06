@@ -38,7 +38,7 @@ from app.services.email import (
     send_merchant_collection_notification_email,
     send_payment_receipt_email,
 )
-from app.services.failure_reasons import USER_CANCELLED, normalize_failure_reason
+from app.services.failure_reasons import USER_CANCELLED, failure_fields_for_row, normalize_failure_reason
 from app.services.fraud_monitoring_service import (
     evaluate_collection,
 )
@@ -255,10 +255,13 @@ def _collection_webhook_payload(
     # `reason`, which is free text and sometimes the provider's own words.
     # provider_status_code is deliberately NOT included: it is internal
     # support detail, not something to hand to a merchant's server.
-    reason_code = collection.get("failure_reason_code")
-    if reason_code:
-        payload["failure_reason_code"] = reason_code
-        payload["failure_reason_message"] = collection.get("failure_reason_message")
+    #
+    # Built by the same helper as the status lookup, so the two can never
+    # disagree. The customer sentences are present only for codes that have
+    # them (today: insufficient_balance) and are null otherwise.
+    failure = failure_fields_for_row(collection)
+    if failure["failure_reason_code"]:
+        payload.update(failure)
     if collection.get("failed_at"):
         payload["failed_at"] = collection.get("failed_at")
     if collection.get("cancelled_at"):

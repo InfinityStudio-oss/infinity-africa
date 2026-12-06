@@ -47,7 +47,7 @@ const REASONS: Array<{ code: string; meaning: string }> = [
   { code: "expired", meaning: "Expired before the customer approved it." },
   { code: "provider_unavailable", meaning: "Provider unreachable. Retryable." },
   { code: "unknown_provider_error", meaning: "The cause could not be identified." },
-  { code: "insufficient_balance", meaning: "Not enough balance in the wallet." },
+  { code: "insufficient_balance", meaning: "The customer's mobile-money wallet did not have enough balance." },
   { code: "wrong_pin", meaning: "Wrong PIN, or authorization failed." },
   { code: "timeout", meaning: "Authorization timed out." },
 ];
@@ -566,8 +566,18 @@ def handle_webhook(request):
         <h2 className="text-xl font-semibold text-on-surface mb-3">Failure reason codes</h2>
         <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
           <Code>failure_reason_code</Code> is a closed set, safe to switch on.{" "}
-          <Code>failure_reason_message</Code> is a sentence you may show a user. Handle unknown codes gracefully —
-          the set can grow.
+          <Code>failure_reason_message</Code> is a sentence about the payment, written for the merchant. Handle
+          unknown codes gracefully — the set can grow.
+        </p>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          To show the <strong>customer</strong> something, use <Code>failure_customer_message_en</Code> and{" "}
+          <Code>failure_customer_message_sw</Code>. They are set only for codes with customer wording (today{" "}
+          <Code>insufficient_balance</Code>) and are <Code>null</Code> otherwise. They appear in the create response
+          when the push is refused straight away, in the <Code>collection.failed</Code> webhook when the failure
+          arrives later, and always in <Code>GET /v1/collections/{"{collection_id}"}</Code>. On{" "}
+          <Code>insufficient_balance</Code>: show the message as text, stop waiting for that attempt, keep the
+          package selected, never activate service, and never retry the push automatically. A retry is the
+          customer&apos;s choice and needs a new <Code>Idempotency-Key</Code>.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">

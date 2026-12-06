@@ -159,6 +159,14 @@ class CollectionPushCreateResponse(BaseModel):
     recovery_reference: str | None = None
     status: ExternalCollectionStatus
     message: str
+    # Set only when status is already "failed" in this response, i.e. the
+    # provider refused the push outright. A "processing" response means
+    # the outcome is not known yet; it arrives by webhook or status lookup.
+    # Same meaning as the fields of the same name on the status lookup.
+    failure_reason_code: str | None = None
+    failure_reason_message: str | None = None
+    failure_customer_message_en: str | None = None
+    failure_customer_message_sw: str | None = None
     # Present only for an opted-in caller whose payment took the
     # manual-USSD route. Absent means a push was requested as before.
     amount: Decimal | None = None
@@ -232,6 +240,11 @@ class CollectionStatusResponse(BaseModel):
     failure_reason: str | None = None
     failure_reason_code: str | None = None
     failure_reason_message: str | None = None
+    # For the CUSTOMER, e.g. on a captive portal. Set only for codes with
+    # customer wording (today: insufficient_balance); null otherwise, in
+    # which case show your own generic message.
+    failure_customer_message_en: str | None = None
+    failure_customer_message_sw: str | None = None
     failed_at: datetime | None = None
     cancelled_at: datetime | None = None
     created_at: str

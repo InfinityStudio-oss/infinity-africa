@@ -49,6 +49,7 @@ from app.services.collection_source import (
 from app.services.collections import execute_collection
 from app.services.crud import execute_maybe_single, get_by_id, insert_row, update_row
 from app.services.dynamic_qr import execute_dynamic_qr_for_payment_link
+from app.services.failure_reasons import public_failure_fields
 from app.services.hosted_checkout import execute_hosted_checkout_for_payment_link
 from app.services.idempotency import run_idempotent
 from app.services.manual_ussd import (
@@ -233,7 +234,7 @@ def get_public_collection_status(public_slug: str, collection_id: uuid.UUID):
 
     collection = execute_maybe_single(
         client.table("collections")
-        .select("status,provider_payment_status,failure_reason,metadata")
+        .select("status,provider_payment_status,failure_reason_code,failure_reason_message,provider_resultcode,metadata")
         .eq("id", str(collection_id))
         .eq("payment_link_id", link["id"])
         .maybe_single()
@@ -253,9 +254,26 @@ def get_public_collection_status(public_slug: str, collection_id: uuid.UUID):
             ("pending", "Payment request sent to your phone. Please approve using your PIN."),
         )
     else:
+        # The status label is decided exactly as before. The message and
+        # failure fields come from the normalized code, never from the
+        # free-text failure_reason, which on older rows can hold the
+        # provider's own words or internal detail.
+        failure = public_failure_fields(collection)
         status, message = _PAYMENT_STATUS_COPY.get(
             collection.get("provider_payment_status") or "",
-            ("failed", collection.get("failure_reason") or "This payment could not be completed."),
+            ("failed", failure["message"]),
+        )
+        if failure["failure_customer_message_en"]:
+            # A cause the customer can act on beats a generic "rejected".
+            message = failure["failure_customer_message_en"]
+        return APIResponse(
+            data=PublicCollectionStatusResponse(
+                status=status,
+                message=message,
+                failure_reason_code=failure["failure_reason_code"],
+                failure_customer_message_en=failure["failure_customer_message_en"],
+                failure_customer_message_sw=failure["failure_customer_message_sw"],
+            )
         )
 
     return APIResponse(data=PublicCollectionStatusResponse(status=status, message=message))
@@ -505,16 +523,17 @@ async def pay_payment_link_wallet_push(
             client, payment_link=current, buyer_phone=payload.customer_phone
         )
 
-        payment_status = "failed" if collection["status"] == "failed" else "pending"
-        message = (
-            collection.get("failure_reason") or collection.get("provider_message") or "This payment attempt failed."
-            if payment_status == "failed"
-            else "Payment request sent to your phone. Please approve using your PIN."
-        )
+        if collection["status"] == "failed":
+            # Never the provider's own text: see public_failure_fields.
+            payment_status = "failed"
+            failure = public_failure_fields(collection, default_message="This payment attempt failed.")
+        else:
+            payment_status = "pending"
+            failure = {"message": "Payment request sent to your phone. Please approve using your PIN."}
         body = {
             "collection_id": collection["id"],
             "payment_status": payment_status,
-            "message": message,
+            **failure,
         }
         return status.HTTP_202_ACCEPTED, body
 

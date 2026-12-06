@@ -15,6 +15,8 @@ interface StatusCardProps {
   message?: string;
   summary?: { merchantName: string; amount: string; currency: string };
   children?: React.ReactNode;
+  /** BCP 47 language of title and message, when not the page's own. */
+  lang?: string;
 }
 
 const ICON_WRAP_CLASS: Record<StatusVariant, string> = {
@@ -27,15 +29,21 @@ const ICON_WRAP_CLASS: Record<StatusVariant, string> = {
   error: "bg-error-container text-on-error-container",
 };
 
-export function StatusCard({ variant, title, message, summary, children }: StatusCardProps) {
+export function StatusCard({ variant, title, message, summary, children, lang }: StatusCardProps) {
   return (
     <div className="flex flex-col items-center p-8 text-center sm:p-10">
       <div className={`flex h-14 w-14 items-center justify-center rounded-full ${ICON_WRAP_CLASS[variant]}`}>
         <StatusIcon variant={variant} />
       </div>
 
-      <h1 className="mt-4 text-xl font-bold text-on-surface">{title}</h1>
-      {message && <p className="mt-2 text-sm text-on-surface-variant">{message}</p>}
+      <h1 className="mt-4 text-xl font-bold text-on-surface" lang={lang}>
+        {title}
+      </h1>
+      {message && (
+        <p className="mt-2 text-sm text-on-surface-variant" lang={lang}>
+          {message}
+        </p>
+      )}
 
       {summary && (
         <div className="mt-5 w-full rounded border border-outline-variant bg-surface-container px-4 py-3">

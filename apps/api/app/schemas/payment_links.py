@@ -133,7 +133,18 @@ class PaymentLinkWalletPushRequest(BaseModel):
         return validate_and_normalize_phone(value)
 
 
-class PaymentLinkWalletPushResponse(BaseModel):
+class PublicFailureFields(BaseModel):
+    """Failure detail for the customer's own browser. All null unless the
+    attempt has failed. `failure_reason_code` is the same closed set the
+    merchant API uses; the two sentences are written for the customer and
+    are set only for codes that have them (today: insufficient_balance)."""
+
+    failure_reason_code: str | None = None
+    failure_customer_message_en: str | None = None
+    failure_customer_message_sw: str | None = None
+
+
+class PaymentLinkWalletPushResponse(PublicFailureFields):
     """What the customer's browser gets back from the initial submit —
     deliberately never reports "paid"/"successful" here even if Selcom's
     wallet-payment call happened to respond SUCCESS synchronously (rare):
@@ -201,7 +212,7 @@ class PaymentLinkPayRequest(BaseModel):
         return validate_and_normalize_phone(value) if value is not None else None
 
 
-class PaymentLinkPayResponse(BaseModel):
+class PaymentLinkPayResponse(PublicFailureFields):
     """What the customer's browser gets back from POST .../pay —
     deliberately never reports "paid"/"successful" here, same rule as
     PaymentLinkWalletPushResponse above. qr/payment_token/
@@ -221,7 +232,7 @@ class PaymentLinkPayResponse(BaseModel):
     next_action: ManualUssdNextAction | None = None
 
 
-class PublicCollectionStatusResponse(BaseModel):
+class PublicCollectionStatusResponse(PublicFailureFields):
     """GET /public/payment-links/{public_slug}/collections/{collection_id}/status
     — polled by the customer payment page after a wallet-push submission.
     `status` is one of "pending" | "completed" | "failed" | "cancelled" |

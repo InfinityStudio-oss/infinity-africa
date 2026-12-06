@@ -40,6 +40,7 @@ from supabase import Client
 
 from app.core.phone import normalize_tz_phone
 from app.services.dynamic_qr import execute_dynamic_qr_for_payment_link
+from app.services.failure_reasons import public_failure_fields
 from app.services.manual_ussd import (
     PUBLIC_PENDING_MESSAGE as MANUAL_USSD_PENDING_MESSAGE,
 )
@@ -123,17 +124,22 @@ async def initiate_collection_payment(
                 client, payment_link=payment_link, buyer_phone=buyer_phone
             )
 
-        payment_status = "failed" if collection["status"] == "failed" else "pending"
-        message = (
-            collection.get("failure_reason") or collection.get("provider_message") or "This payment attempt failed."
-            if payment_status == "failed"
-            else _PUSH_METHOD_MESSAGES[method]
-        )
+        if collection["status"] == "failed":
+            # The provider refused the push outright. The customer reads
+            # this page, so the message and fields come from the normalized
+            # code (e.g. insufficient_balance), never from the provider's
+            # own text: the provider_message fallback that used to be here
+            # could put raw provider wording on screen.
+            payment_status = "failed"
+            failure = public_failure_fields(collection, default_message="This payment attempt failed.")
+        else:
+            payment_status = "pending"
+            failure = {"message": _PUSH_METHOD_MESSAGES[method]}
         return {
             "collection_id": collection["id"],
             "method": method,
             "status": payment_status,
-            "message": message,
+            **failure,
             "qr": None,
             "payment_token": None,
             "payment_gateway_url": None,

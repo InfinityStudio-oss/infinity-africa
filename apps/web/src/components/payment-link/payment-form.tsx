@@ -25,6 +25,8 @@ interface PayResponseBody {
     payment_gateway_url: string | null;
     /** Present when no push was sent and the customer pays by USSD token. */
     next_action?: ManualUssdNextAction | null;
+    /** Set only when status is "failed". A closed set of codes. */
+    failure_reason_code?: string | null;
   };
   // `details` is only ever populated on a 422 (app/core/errors.py's
   // RequestValidationError handler) — the raw list of Pydantic field
@@ -50,7 +52,7 @@ function firstValidationMessage(details: unknown): string | null {
 
 interface CollectionStatusBody {
   success: boolean;
-  data?: { status: string; message: string };
+  data?: { status: string; message: string; failure_reason_code?: string | null };
 }
 
 // Distinct terminal outcomes for a push/QR attempt — a customer who
@@ -60,6 +62,18 @@ const OUTCOME_COPY: Record<string, { title: string; message: string }> = {
   cancelled: { title: "Payment cancelled", message: "This payment was cancelled." },
   user_cancelled: { title: "Payment cancelled", message: "You cancelled this payment." },
   rejected: { title: "Payment rejected", message: "This payment was rejected." },
+};
+
+// Copy for a failure the customer can act on, keyed by the server's
+// failure_reason_code. Written here, never taken from the response, so the
+// customer only ever sees wording we chose. Swahili, the language a
+// customer topping up a mobile-money wallet reads.
+const FAILURE_CODE_COPY: Record<string, { title: string; message: string; lang: string }> = {
+  insufficient_balance: {
+    title: "Salio halitoshi",
+    message: "Huna salio la kutosha kukamilisha malipo. Tafadhali ongeza salio, kisha jaribu tena.",
+    lang: "sw",
+  },
 };
 
 const METHOD_LABEL: Record<PayMethod, string> = {
@@ -109,6 +123,7 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
   const [manualWaitingTooLong, setManualWaitingTooLong] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
+  const [failureCode, setFailureCode] = useState<string | null>(null);
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const [collectionId, setCollectionId] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
@@ -135,6 +150,7 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
       if (status && status !== "pending") {
         // cancelled / user_cancelled / rejected / failed
         setOutcome(status);
+        setFailureCode(body.data?.failure_reason_code ?? null);
         setErrorMessage(body.data?.message ?? null);
         setState("failed");
         return "terminal";
@@ -224,6 +240,7 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
     setState("submitting");
     setErrorMessage(null);
     setOutcome(null);
+    setFailureCode(null);
 
     try {
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/payment-links/${slug}/pay`, {
@@ -249,6 +266,7 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
       }
 
       if (body.data.status === "failed") {
+        setFailureCode(body.data.failure_reason_code ?? null);
         setState("failed");
         setErrorMessage(body.data.message);
         return;
@@ -312,6 +330,7 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
     setIdempotencyKey(crypto.randomUUID());
     setErrorMessage(null);
     setOutcome(null);
+    setFailureCode(null);
     setPendingMessage(null);
     setCollectionId(null);
     setQr(null);
@@ -410,15 +429,23 @@ export function PaymentForm({ slug, link }: { slug: string; link: PublicPaymentL
   }
 
   if (state === "failed") {
+    // A specific cause the customer can act on comes first, then the
+    // cancelled/rejected copy, then whatever the server said.
+    const codeCopy = failureCode ? FAILURE_CODE_COPY[failureCode] : undefined;
     const outcomeCopy = outcome ? OUTCOME_COPY[outcome] : null;
-    const title = outcomeCopy?.title ?? "Payment reversed/failed";
-    const baseMessage = errorMessage ?? outcomeCopy?.message ?? "Your payment could not be completed.";
+    const title = codeCopy?.title ?? outcomeCopy?.title ?? "Payment reversed/failed";
+    const baseMessage =
+      codeCopy?.message ?? errorMessage ?? outcomeCopy?.message ?? "Your payment could not be completed.";
+    const redirecting = Boolean(link.failure_redirect_url);
 
     return (
       <StatusCard
         variant="error"
         title={title}
-        message={link.failure_redirect_url ? `${baseMessage} Redirecting you back to the merchant…` : baseMessage}
+        // The redirect note is English, so the card is only marked as
+        // Swahili when it carries Swahili alone.
+        lang={codeCopy && !redirecting ? codeCopy.lang : undefined}
+        message={redirecting ? `${baseMessage} Redirecting you back to the merchant…` : baseMessage}
       >
         {!link.failure_redirect_url && (
           <button
