@@ -184,6 +184,69 @@ jobs:
             exit 1
           fi
 
+  database-migrations:
+    name: Migrations, privileges and money invariants against real Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # Builds a throwaway database the way hosted Supabase holds it (its
+    # roles and default grants, tests/postgres/supabase_bootstrap.sql),
+    # applies every migration, and runs the tests that only mean something
+    # against real Postgres: what anon/authenticated can do, atomic payout
+    # finalization, payout wallet locking, credential triggers, Mixx and
+    # recovery-reference guarantees. Also proves every migration applies
+    # cleanly from empty. No secrets, no network beyond the container.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install API test dependencies
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Build test databases from the migrations
+        working-directory: apps/api
+        run: |
+          python scripts/build_test_database.py postgresql://postgres:postgres@localhost:5432/infinity_payout_test
+          python scripts/build_test_database.py postgresql://postgres:postgres@localhost:5432/infinity_guarantees_test
+
+      # A skip means a guarantee was not exercised, so it fails the job.
+      - name: Real-Postgres tests
+        working-directory: apps/api
+        env:
+          TEST_PAYOUT_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/infinity_payout_test
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/infinity_guarantees_test
+        run: |
+          set -o pipefail
+          python -m pytest -v             tests/test_client_role_privileges_postgres.py             tests/test_payout_finalize_postgres.py             tests/test_payout_wallet_postgres.py             tests/test_credential_controls_postgres.py             tests/test_mixx_manual_ussd_postgres.py             tests/test_recovery_reference_postgres.py | tee result.txt
+          if grep -qE "[0-9]+ skipped" result.txt; then
+            echo "::error::real-Postgres tests skipped - they prove nothing in this state"
+            exit 1
+          fi
+
   frontend-secret-scan:
     name: Frontend secret-name scan
     runs-on: ubuntu-latest
