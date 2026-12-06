@@ -33,7 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = REPO_ROOT / "docs" / "examples" / "webhook_receiver.py"
 
 SECRET = "f" * 32 + "a" * 32  # 64 hex chars, same shape as a real one
-MERCHANT_ID = "6f1c9a52-0b7e-4f1a-9c3d-2a8e7b4d5c10"
+MERCHANT_CODE = "27048391"
 DELIVERY_ID = "11111111-2222-3333-4444-555555555555"
 
 
@@ -73,7 +73,7 @@ def store():
 
 def payload(**overrides) -> bytes:
     body = {
-        "merchant_id": MERCHANT_ID,
+        "merchant_code": MERCHANT_CODE,
         "reference": "INV-10432",
         "amount": "5000.00",
         "currency": "TZS",
@@ -86,7 +86,7 @@ def payload(**overrides) -> bytes:
 def headers(raw_body: bytes, *, signature: str | None = None, **overrides) -> dict:
     base = {
         "Content-Type": "application/json",
-        "X-Infinity-Event": "collection.successful",
+        "X-Infinity-Event": "collection.success",
         "X-Infinity-Delivery": DELIVERY_ID,
         "X-Infinity-Timestamp": "1792486252",
         "X-Infinity-Signature": (
@@ -106,7 +106,7 @@ def deliver(receiver, store, activations, raw_body, hdrs, *, now=1792486252.0):
         secret=SECRET,
         store=store,
         activate=activations.append,
-        expected_merchant_id=MERCHANT_ID,
+        expected_merchant_code=MERCHANT_CODE,
         now=now,
     )
 
@@ -227,7 +227,7 @@ def test_a_reserialised_body_does_not_verify(receiver):
 
 
 def test_an_authentic_event_for_another_merchant_does_not_activate(receiver, store, activations):
-    raw = payload(merchant_id="00000000-0000-0000-0000-000000000000")
+    raw = payload(merchant_code="99999999")
 
     status = deliver(receiver, store, activations, raw, headers(raw))
 
@@ -360,7 +360,7 @@ def test_the_delivery_id_is_claimed_before_activation(receiver, activations):
         secret=SECRET,
         store=Recording(),
         activate=activate,
-        expected_merchant_id=MERCHANT_ID,
+        expected_merchant_code=MERCHANT_CODE,
         now=1792486252.0,
     )
 
@@ -416,9 +416,47 @@ def test_a_signed_but_unparsable_body_is_refused(receiver, store, activations):
 
 
 def test_a_signed_json_array_is_refused(receiver, store, activations):
-    raw = b'["collection.successful"]'
+    raw = b'["collection.success"]'
 
     status = deliver(receiver, store, activations, raw, headers(raw))
 
     assert status == 400
     assert activations == []
+
+
+# --- the payload InfinityPay actually sends ----------------------------
+
+
+def test_a_delivery_built_by_the_real_payload_code_activates(receiver, store, activations):
+    """The cases above use a hand-written body. This one is built by the
+    same code that builds every real collection.success delivery, so the
+    example cannot drift from what we send: it once checked
+    `merchant_id`, a key the real payload has never carried, and the
+    event name `collection.successful`, which we have never sent."""
+    from app.services.collections import _collection_webhook_payload
+    from app.services.webhook_event_names import COLLECTION_SUCCESS
+
+    body = {
+        "event": COLLECTION_SUCCESS,
+        "merchant_code": MERCHANT_CODE,
+        **_collection_webhook_payload(
+            collection={
+                "id": "3f2a9c1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+                "merchant_reference": "INV-10432",
+                "recovery_reference": "H4K7N2Q9TW",
+                "amount": 5000,
+                "currency": "TZS",
+                "status": "successful",
+            },
+            external_status="successful",
+            transaction={"id": "txn-1", "fee_amount": 75, "net_amount": 4925},
+        ),
+    }
+    raw = json.dumps(body).encode("utf-8")
+
+    status = deliver(receiver, store, activations, raw, headers(raw, **{"X-Infinity-Event": COLLECTION_SUCCESS}))
+
+    assert status == 200
+    assert len(activations) == 1
+    assert activations[0]["reference"] == "INV-10432"
+    assert activations[0]["merchant_code"] == MERCHANT_CODE

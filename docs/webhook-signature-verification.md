@@ -21,17 +21,17 @@ verified until your own code has been run against the same cases.
 ```http
 POST /your/webhook/path HTTP/1.1
 Content-Type: application/json
-X-Infinity-Event: collection.successful
+X-Infinity-Event: collection.success
 X-Infinity-Delivery: 6f1c9a52-0b7e-4f1a-9c3d-2a8e7b4d5c10
 X-Infinity-Timestamp: 1792486252
 X-Infinity-Signature: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 
-{"merchant_id":"...","reference":"INV-10432","amount":"5000.00","currency":"TZS","status":"successful"}
+{"event":"collection.success","merchant_code":"27048391","collection_id":"3f2a9c1e-...","reference":"INV-10432","merchant_reference":"INV-10432","amount":5000,"currency":"TZS","status":"successful","timestamp":"2026-12-06T09:16:40Z"}
 ```
 
 | Header | Meaning |
 |---|---|
-| `X-Infinity-Event` | The event name, e.g. `collection.successful` |
+| `X-Infinity-Event` | The event name, e.g. `collection.success` |
 | `X-Infinity-Delivery` | **Stable identifier for this delivery.** Unchanged across retries. This is your deduplication key |
 | `X-Infinity-Timestamp` | Unix seconds when we sent it. **Not covered by the signature** — see below |
 | `X-Infinity-Signature` | HMAC-SHA256 of the raw body, keyed with your signing secret, lowercase hex. **Absent if you have not configured a secret** |
@@ -145,7 +145,7 @@ normal, and a tight window throws away real payments.
 A signature proves the event came from InfinityPay. It does not prove the
 event means what your activation logic assumes. Before activating:
 
-- **`merchant_id`** matches the merchant you expect. An authentic event
+- **`merchant_code`** matches the merchant you expect. An authentic event
   for a different merchant is not yours to act on.
 - **`status`** is `successful`. Never treat "an event arrived" as "money
   arrived" — other statuses are real events about payments that have not

@@ -81,7 +81,7 @@ export default function CollectionsApiPage() {
           <li>Redirect the customer there.</li>
           <li>Customer chooses a payment method and pays.</li>
           <li>Infinity sends a webhook when the status changes (see the Webhooks page).</li>
-          <li>Mark the order paid only once you see <Code>collection.successful</Code>.</li>
+          <li>Mark the order paid only once you see <Code>collection.success</Code>.</li>
         </ol>
         <div className="space-y-4">
           <CodeBlock language="json — POST /v1/collections">{`{
@@ -147,7 +147,7 @@ export default function CollectionsApiPage() {
         <Callout tone="warning" title="A 202/&quot;processing&quot; response means the prompt was sent — nothing more">
           A successful wallet push only means the prompt was accepted for delivery. It does{" "}
           <strong>not</strong> mean the customer approved it or that funds moved. Never mark an order paid from
-          this response — wait for <Code>collection.successful</Code> (webhook) or poll{" "}
+          this response — wait for <Code>collection.success</Code> (webhook) or poll{" "}
           <Code>GET /v1/collections/{"{collection_id}"}</Code> until <Code>status</Code> is{" "}
           <Code>successful</Code>.
         </Callout>
@@ -262,7 +262,7 @@ export default function CollectionsApiPage() {
         </p>
         <Callout title="Webhooks are the reliable way to resolve a collection">
           Don&apos;t block a customer-facing flow on polling — subscribe to{" "}
-          <Code>collection.successful</Code>/<Code>collection.failed</Code>/<Code>collection.reversed</Code> on
+          <Code>collection.success</Code>/<Code>collection.failed</Code>/<Code>collection.reversed</Code> on
           the{" "}
           <a href="/developers/webhooks" className="text-primary font-semibold hover:underline">
             Webhooks

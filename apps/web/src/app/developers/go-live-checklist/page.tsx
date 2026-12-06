@@ -19,11 +19,11 @@ const CHECKLIST: Array<{ title: string; items: string[] }> = [
     title: "Integration",
     items: [
       "Every write request sends a fresh Idempotency-Key per genuine user action (not per HTTP retry of the same action).",
-      "Your order-paid logic only triggers on collection.successful (webhook) or status: \"successful\" from GET /v1/collections/{id} — never on created, processing, pending_clearance, a QR/token being returned, or a push's initial resultcode.",
+      "Your order-paid logic only triggers on collection.success (webhook) or status: \"successful\" from GET /v1/collections/{id} — never on created, processing, pending_clearance, a QR/token being returned, or a push's initial resultcode.",
       "Your webhook endpoint verifies X-Infinity-Signature on every delivery before trusting the payload.",
       "Your webhook handler responds quickly (do slow processing asynchronously) and treats deliveries as idempotent — keyed off collection_id.",
       "You've tested Send Test Webhook from the dashboard against your real endpoint.",
-      "You handle collection.failed, collection.reversed, and collection.pending_review distinctly from collection.successful in your own order state — a reversal after credit is a real scenario, not an edge case to ignore.",
+      "You handle collection.failed, collection.reversed, and collection.pending_review distinctly from collection.success in your own order state — a reversal after credit is a real scenario, not an edge case to ignore.",
     ],
   },
   {
