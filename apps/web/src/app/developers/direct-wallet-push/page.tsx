@@ -30,6 +30,307 @@ const REQUEST_FIELDS: Array<{ field: string; required: string; notes: React.Reac
   { field: "customer_name", required: "No", notes: "Shown on the business's records." },
   { field: "reference", required: "No", notes: "Your order or invoice id. Echoed back on every response and webhook." },
   { field: "description", required: "No", notes: "Free text." },
+  {
+    field: "accepts_next_actions",
+    required: "No",
+    notes: (
+      <>
+        <Code>[&quot;manual_ussd&quot;]</Code> or leave it out. Declares that your screen can show a payment token
+        and USSD instructions. See{" "}
+        <a href="#mixx-below-1000" className="text-primary font-semibold hover:underline">
+          Mixx by Yas: payments below TZS 1,000
+        </a>
+        .
+      </>
+    ),
+  },
+];
+
+const MIXX_EXAMPLE_TOKEN = "80008000";
+const MIXX_SHORTCODE = "*150*50*1#";
+const MIXX_MESSAGE = "Complete payment using the displayed token. No prompt was sent to the customer's phone.";
+// The lines the API returns in next_action, word for word.
+const MIXX_INSTRUCTIONS_SW = [
+  `Piga ${MIXX_SHORTCODE} kwenye simu yako yenye Mixx by Yas.`,
+  "Fuata maelekezo na ingiza token iliyoonyeshwa.",
+  "Hakikisha taarifa za malipo, kisha thibitisha kwa PIN yako kwenye simu.",
+];
+const MIXX_INSTRUCTIONS_EN = [
+  `Dial ${MIXX_SHORTCODE} from your Mixx by Yas phone.`,
+  "Follow the prompts and enter the displayed payment token.",
+  "Check the payment details and confirm using your PIN on your phone.",
+];
+
+const MIXX_NEXT_ACTION = {
+  type: "manual_ussd",
+  reason: "MIXX_BELOW_PUSH_MINIMUM",
+  network: "MIXXBYYAS",
+  shortcode: MIXX_SHORTCODE,
+  payment_token: MIXX_EXAMPLE_TOKEN,
+  expires_at: null,
+  instructions_sw: MIXX_INSTRUCTIONS_SW,
+  instructions_en: MIXX_INSTRUCTIONS_EN,
+};
+
+const MIXX_REQUEST = `curl -X POST https://api.infinitypay.me/v1/collections/wallet-push \\
+  -H "Authorization: Bearer sk_live_YOUR_SECRET_KEY_HERE" \\
+  -H "Idempotency-Key: 7d3c1a8e-5b2f-4c71-9e0a-2f6b8d4c1e90" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "amount": "500.00",
+    "currency": "TZS",
+    "phone": "+255715000001",
+    "customer_name": "Test Customer",
+    "reference": "HOTSPOT-ORDER-1042",
+    "accepts_next_actions": ["manual_ussd"]
+  }'`;
+
+const MIXX_CREATED = JSON.stringify(
+  {
+    success: true,
+    data: {
+      collection_id: "3f2a9c1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+      reference: "HOTSPOT-ORDER-1042",
+      recovery_reference: "H4K7N2Q9TW",
+      status: "processing",
+      message: MIXX_MESSAGE,
+      failure_reason_code: null,
+      failure_reason_message: null,
+      failure_customer_message_en: null,
+      failure_customer_message_sw: null,
+      amount: "500.00",
+      currency: "TZS",
+      next_action: MIXX_NEXT_ACTION,
+    },
+  },
+  null,
+  2,
+);
+
+const MIXX_NO_TOKEN = JSON.stringify(
+  {
+    success: true,
+    data: {
+      collection_id: "9b1e4d2a-7c3f-4a8e-b5d6-0f1e2d3c4b5a",
+      reference: "HOTSPOT-ORDER-1042",
+      recovery_reference: "P8M3X6R2KD",
+      status: "failed",
+      message: "The payment provider was unavailable. Ask the customer to try again.",
+      failure_reason_code: "provider_unavailable",
+      failure_reason_message: "The payment provider was unavailable. Ask the customer to try again.",
+      failure_customer_message_en: null,
+      failure_customer_message_sw: null,
+      amount: "500.00",
+      currency: "TZS",
+      next_action: null,
+    },
+  },
+  null,
+  2,
+);
+
+const MIXX_STATUS = JSON.stringify(
+  {
+    success: true,
+    data: {
+      collection_id: "3f2a9c1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+      reference: "HOTSPOT-ORDER-1042",
+      recovery_reference: "H4K7N2Q9TW",
+      status: "processing",
+      amount: "500.00",
+      currency: "TZS",
+      method: "qr",
+      provider_payment_status: null,
+      failure_reason: null,
+      failure_reason_code: null,
+      failure_reason_message: null,
+      failure_customer_message_en: null,
+      failure_customer_message_sw: null,
+      failed_at: null,
+      cancelled_at: null,
+      created_at: "2026-12-06T09:14:02.511Z",
+      updated_at: "2026-12-06T09:14:03.020Z",
+      next_action: MIXX_NEXT_ACTION,
+    },
+  },
+  null,
+  2,
+);
+
+const MIXX_SUCCESS_WEBHOOK = `{
+  "event": "collection.success",
+  "merchant_code": "27048391",
+  "collection_id": "3f2a9c1e-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+  "reference": "HOTSPOT-ORDER-1042",
+  "merchant_reference": "HOTSPOT-ORDER-1042",
+  "recovery_reference": "H4K7N2Q9TW",
+  "amount": 500,
+  "currency": "TZS",
+  "status": "successful",
+  "timestamp": "2026-12-06T09:16:40Z",
+  "transaction_id": "5c7e2a10-8d4b-4f3e-9a21-6b0c1d2e3f40",
+  "fee": 10,
+  "net_amount": 490
+}`;
+
+const MIXX_ROUTING: Array<{ payment: string; result: React.ReactNode }> = [
+  {
+    payment: "Mixx by Yas, TZS 200 to TZS 999.99, opted in, enabled for the business",
+    result: (
+      <>
+        <Code>202</Code>, <Code>processing</Code>, with <Code>next_action</Code>. No push is sent.
+      </>
+    ),
+  },
+  {
+    payment: "Mixx by Yas, TZS 1,000 or more",
+    result: "A normal push, exactly as before. The opt-in changes nothing.",
+  },
+  {
+    payment: "Mixx by Yas, below TZS 1,000, not opted in or not enabled for the business",
+    result: (
+      <>
+        The existing <Code>400 AMOUNT_BELOW_OPERATOR_MINIMUM</Code>.
+      </>
+    ),
+  },
+  {
+    payment: "Any network, below TZS 200",
+    result: (
+      <>
+        The existing <Code>400 AMOUNT_BELOW_OPERATOR_MINIMUM</Code>. The checkout minimum still applies.
+      </>
+    ),
+  },
+  {
+    payment: "M-Pesa, Airtel Money, HaloPesa, TTCL Pesa",
+    result: "Unchanged. A normal push from TZS 200.",
+  },
+  {
+    payment: "Sandbox key (sk_test_…)",
+    result: (
+      <>
+        Not supported. An eligible request gets the existing <Code>400</Code>.
+      </>
+    ),
+  },
+];
+
+const MIXX_PORTAL_COPY: Array<{ element: string; sw: string; en: string }> = [
+  { element: "Title", sw: "Lipa kwa Mixx by Yas", en: "Pay with Mixx by Yas" },
+  {
+    element: "Intro",
+    sw: "Kwa malipo ya chini ya TZS 1,000, tumia token badala ya ombi la push.",
+    en: "For payments below TZS 1,000, use a token instead of a push request.",
+  },
+  { element: "Amount", sw: "Kiasi: TZS [amount]", en: "Amount: TZS [amount]" },
+  { element: "Token", sw: "Token ya malipo: [payment_token]", en: "Payment token: [payment_token]" },
+  {
+    element: "Instruction",
+    sw: `Piga ${MIXX_SHORTCODE} kwenye simu yako yenye Mixx by Yas, kisha fuata maelekezo na ingiza token hii kukamilisha malipo.`,
+    en: `Dial ${MIXX_SHORTCODE} on your Mixx by Yas phone, then follow the prompts and enter this token to complete the payment.`,
+  },
+  {
+    element: "Warning",
+    sw: "Usilipe tena ikiwa tayari umekatwa.",
+    en: "Do not pay again if you have already been charged.",
+  },
+  { element: "Button", sw: "Nakili token", en: "Copy token" },
+  { element: "Button", sw: "Angalia hali ya malipo", en: "Check payment status" },
+  { element: "Button", sw: "Chagua njia nyingine", en: "Choose another method" },
+];
+
+const MIXX_CASES: Array<{ situation: string; behaviour: React.ReactNode }> = [
+  {
+    situation: "Same Idempotency-Key, same request",
+    behaviour:
+      "The original response is replayed: the same collection and the same token. No new order is created.",
+  },
+  {
+    situation: "Same Idempotency-Key, different request",
+    behaviour: (
+      <>
+        <Code>409 idempotency_key_reused</Code>. Adding or removing <Code>accepts_next_actions</Code> counts as a
+        different request.
+      </>
+    ),
+  },
+  {
+    situation: "Same Idempotency-Key while the first request is still running",
+    behaviour: (
+      <>
+        <Code>409 conflict</Code>. Wait, then retry with the same key to get the stored result.
+      </>
+    ),
+  },
+  {
+    situation: "No usable token returned",
+    behaviour: (
+      <>
+        <Code>202</Code>, <Code>status: &quot;failed&quot;</Code>, <Code>failure_reason_code:
+        &quot;provider_unavailable&quot;</Code>, <Code>next_action: null</Code>. Nothing can be paid on this
+        attempt. Show an error and let the customer choose.
+      </>
+    ),
+  },
+  {
+    situation: "The payment provider did not answer",
+    behaviour: (
+      <>
+        <Code>502 selcom_api_error</Code>. No collection is created and no token is issued. The key is released,
+        so a retry, even with the same key, starts a new attempt. Do not retry in a loop: show an error and let the
+        customer decide.
+      </>
+    ),
+  },
+  {
+    situation: "Pending",
+    behaviour: (
+      <>
+        <Code>processing</Code>, with <Code>next_action</Code> on the status lookup while the token can still be
+        paid. Not paid.
+      </>
+    ),
+  },
+  {
+    situation: "Expired",
+    behaviour: (
+      <>
+        After about 30 minutes without a confirmed payment, the collection becomes <Code>failed</Code> with{" "}
+        <Code>failure_reason_code: &quot;expired&quot;</Code>, you receive <Code>collection.failed</Code>, and{" "}
+        <Code>next_action</Code> becomes <Code>null</Code>. We check with the provider first, so a payment that
+        already went through is settled, not expired.
+      </>
+    ),
+  },
+  {
+    situation: "Failed",
+    behaviour: (
+      <>
+        <Code>failed</Code> with a <Code>failure_reason_code</Code>, and <Code>collection.failed</Code>. Never
+        activate.
+      </>
+    ),
+  },
+  {
+    situation: "Late confirmation",
+    behaviour: (
+      <>
+        If the provider confirms the payment after the collection expired, it is reopened and settled: you receive{" "}
+        <Code>collection.success</Code> after <Code>collection.failed</Code>. Let the latest event for a{" "}
+        <Code>collection_id</Code> win.
+      </>
+    ),
+  },
+  {
+    situation: "Duplicate webhook delivery",
+    behaviour: (
+      <>
+        Deliveries are at least once. Deduplicate on <Code>X-Infinity-Delivery</Code>, and make activation
+        idempotent on <Code>collection_id</Code>.
+      </>
+    ),
+  },
 ];
 
 const STATUSES: Array<{ status: string; meaning: string; action: string }> = [
@@ -336,6 +637,294 @@ export default function DirectWalletPushPage() {
           <Code>POST /v1/collections</Code>) and <Code>POST /v1/collections/qr</Code> only apply the TZS 200 minimum,
           because the customer chooses their network when they pay. Sandbox keys run the same check and return the same response.
         </p>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-3">
+          For Mixx by Yas between TZS 200 and TZS 1,000, a business that has the token route enabled can take the
+          payment without a push. See{" "}
+          <a href="#mixx-below-1000" className="text-primary font-semibold hover:underline">
+            Mixx by Yas: payments below TZS 1,000
+          </a>
+          . Without it, the <Code>400</Code> above is what you get.
+        </p>
+      </section>
+
+      <section id="mixx-below-1000" className="mb-12 scroll-mt-24">
+        <h2 className="text-xl font-semibold text-on-surface mb-3">Mixx by Yas: Payments Below TZS 1,000</h2>
+        <p className="text-sm text-on-surface-variant leading-relaxed mb-4">
+          Mixx by Yas refuses a push below TZS 1,000. An eligible Mixx by Yas payment from TZS 200 up to TZS 1,000 can
+          instead get a payment token issued by the payment provider. The customer dials a USSD shortcode on their
+          own phone and enters the token. <strong>InfinityPay does not send a push for this route.</strong> The
+          package price does not change.
+        </p>
+
+        <Callout tone="warning" title="Available to enabled businesses only">
+          This route is off by default and InfinityPay turns it on one business at a time. Until InfinityPay confirms
+          it is on for the business whose key you use, every request behaves exactly as before, including the{" "}
+          <Code>400 AMOUNT_BELOW_OPERATOR_MINIMUM</Code>, even with the opt-in. To request it, the business contacts
+          InfinityPay at{" "}
+          <a href="mailto:help@infinitypay.me" className="text-primary font-semibold hover:underline">
+            help@infinitypay.me
+          </a>
+          . Sandbox keys do not support it.
+        </Callout>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Which payments take this route</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-outline-variant/40">
+                <th className="py-2 pr-4 font-semibold text-on-surface">Payment</th>
+                <th className="py-2 font-semibold text-on-surface">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {MIXX_ROUTING.map((row) => (
+                <tr key={row.payment} className="border-b border-outline-variant/20 align-top">
+                  <td className="py-2 pr-4 text-on-surface-variant">{row.payment}</td>
+                  <td className="py-2 text-on-surface-variant">{row.result}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          The currency must be <Code>TZS</Code>. The network is worked out from the number&apos;s prefix (065, 067,
+          070, 071, 077), the same table the push minimum uses. A ported number keeps its prefix, so a customer on
+          another network may be shown these instructions; they can choose another method.
+        </p>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Request</h3>
+        <EndpointRow
+          method="POST"
+          path="/v1/collections/wallet-push"
+          description="The same endpoint as a push, with the opt-in added."
+          auth="API key (collections:write)"
+        />
+        <div className="mt-4">
+          <CodeBlock language="bash">{MIXX_REQUEST}</CodeBlock>
+        </div>
+        <ul className="text-sm text-on-surface-variant leading-relaxed mt-4 space-y-2 list-disc pl-5">
+          <li>
+            <Code>Idempotency-Key</Code> is required, as for every push.
+          </li>
+          <li>
+            Send <Code>accepts_next_actions</Code> only once your screen can show a token. It states what your screen
+            can display; it does not switch anything on.
+          </li>
+          <li>
+            <Code>manual_ussd</Code> is the only accepted value. Anything else is refused with a <Code>422</Code>,
+            not ignored.
+          </li>
+          <li>Requests without the field behave, and replay under their Idempotency-Key, exactly as before.</li>
+        </ul>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Response: token issued</h3>
+        <CodeBlock language="json — 202 Accepted">{MIXX_CREATED}</CodeBlock>
+        <div className="overflow-x-auto mt-4">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-outline-variant/40">
+                <th className="py-2 pr-4 font-semibold text-on-surface">Field</th>
+                <th className="py-2 font-semibold text-on-surface">Meaning</th>
+              </tr>
+            </thead>
+            <tbody className="text-on-surface-variant">
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>status</Code></td>
+                <td className="py-2">
+                  <Code>processing</Code>: waiting for the customer. <strong>Not paid.</strong>
+                </td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>next_action.type</Code></td>
+                <td className="py-2">
+                  <Code>manual_ussd</Code>. Branch on this. When <Code>next_action</Code> is absent or null, it was a
+                  normal push.
+                </td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>next_action.payment_token</Code></td>
+                <td className="py-2">
+                  The provider&apos;s own token, as a <strong>string</strong>. Leading zeros matter: never parse it as
+                  a number. Show only a token you received here.
+                </td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>next_action.shortcode</Code></td>
+                <td className="py-2">Show it exactly as returned. Do not add menu numbers.</td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>next_action.expires_at</Code></td>
+                <td className="py-2">
+                  <Code>null</Code>: no expiry is known, so do not show a countdown. See the expiry row below.
+                </td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>next_action.instructions_sw</Code>, <Code>instructions_en</Code></td>
+                <td className="py-2">Ready-to-show steps, in Swahili and English.</td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>reference</Code></td>
+                <td className="py-2">Your own reference, unchanged.</td>
+              </tr>
+              <tr className="border-b border-outline-variant/20 align-top">
+                <td className="py-2 pr-4"><Code>recovery_reference</Code></td>
+                <td className="py-2">
+                  The payment recovery reference, for support and reconciliation. It is{" "}
+                  <strong>not</strong> the payment token: never tell a customer to enter it at the shortcode.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Response: no usable token</h3>
+        <CodeBlock language="json — 202 Accepted">{MIXX_NO_TOKEN}</CodeBlock>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          The provider returned no token that can be shown. Nothing can be paid on this attempt. Show an error and
+          let the customer retry or choose another method.
+        </p>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Checking status</h3>
+        <EndpointRow
+          method="GET"
+          path="/v1/collections/{collection_id}"
+          description="Read from InfinityPay's own records. It never calls the provider."
+          auth="API key (collections:read)"
+        />
+        <div className="mt-4">
+          <CodeBlock language="json — 200 OK">{MIXX_STATUS}</CodeBlock>
+        </div>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          <Code>next_action</Code> is returned only while the token can still be paid. Once the collection is{" "}
+          <Code>successful</Code>, <Code>failed</Code> (including <Code>expired</Code>) or <Code>reversed</Code>, it
+          is <Code>null</Code>: stop showing the token. <Code>method</Code> reads <Code>qr</Code>, the existing name
+          for a payment the customer makes from their own phone without a push. <Code>next_action.type</Code> is
+          what identifies this route. Use the webhook as your main signal; if you also poll, every 10 to 15 seconds
+          is enough.
+        </p>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Captive portal: what your billing system must do</h3>
+        <ol className="text-sm text-on-surface-variant leading-relaxed space-y-2 list-decimal pl-5">
+          <li>Call InfinityPay from your backend.</li>
+          <li>
+            Detect <Code>next_action.type == &quot;manual_ussd&quot;</Code> on the create response.
+          </li>
+          <li>Display the amount, the payment token and the shortcode immediately.</li>
+          <li>
+            Show <strong>Copy token</strong>, <strong>Check payment status</strong> and{" "}
+            <strong>Choose another method</strong>.
+          </li>
+          <li>Do not display &ldquo;Push sent&rdquo; for this route, and do not wait for a prompt.</li>
+          <li>
+            Keep your own package, order and session correlation against <Code>collection_id</Code> and your{" "}
+            <Code>reference</Code>.
+          </li>
+          <li>
+            Wait for a verified payment success before activating internet: a verified{" "}
+            <Code>collection.success</Code> webhook, or a status lookup from your backend showing{" "}
+            <Code>successful</Code>.
+          </li>
+          <li>
+            Deduplicate activation across webhooks and reconciliation, keyed on <Code>collection_id</Code>, so
+            activation happens once.
+          </li>
+          <li>Never put the business&apos;s secret key in browser JavaScript.</li>
+          <li>
+            Never create another payment automatically because the customer switched to the dialler, refreshed the
+            page or hit a timeout. If they are unsure, check status first.
+          </li>
+        </ol>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          Customers enter their PIN only in their mobile money USSD menu, never in InfinityPay or in the captive
+          portal. Do not promise a fixed activation time.
+        </p>
+
+        <h4 className="text-sm font-semibold text-on-surface mt-6 mb-2">Suggested customer copy</h4>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-outline-variant/40">
+                <th className="py-2 pr-4 font-semibold text-on-surface">Element</th>
+                <th className="py-2 pr-4 font-semibold text-on-surface">Swahili</th>
+                <th className="py-2 font-semibold text-on-surface">English</th>
+              </tr>
+            </thead>
+            <tbody className="text-on-surface-variant">
+              {MIXX_PORTAL_COPY.map((row) => (
+                <tr key={`${row.element}-${row.en}`} className="border-b border-outline-variant/20 align-top">
+                  <td className="py-2 pr-4">{row.element}</td>
+                  <td className="py-2 pr-4" lang="sw">
+                    {row.sw}
+                  </td>
+                  <td className="py-2">{row.en}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          Replace <Code>[amount]</Code> and <Code>[payment_token]</Code> with the values from the response, and use
+          the shortcode as returned. Many captive-portal browsers ignore <Code>tel:</Code> links, so always show the
+          shortcode as text.
+        </p>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Payment confirmation and webhooks</h3>
+        <ul className="text-sm text-on-surface-variant leading-relaxed space-y-2 list-disc pl-5">
+          <li>Issuing a token, or creating the order, is not payment success.</li>
+          <li>The customer opening the dialler or clicking &ldquo;I have paid&rdquo; is not confirmation.</li>
+          <li>
+            InfinityPay confirms the outcome with the provider through its existing callback and reconciliation
+            process, then credits the business and sends <Code>collection.success</Code>.
+          </li>
+          <li>
+            No webhook is sent when the token is issued. <Code>collection.failed</Code> is sent on a terminal failure,
+            including expiry.
+          </li>
+          <li>
+            Verify every delivery, by signature or by status lookup, as described in{" "}
+            <strong>Proving a webhook came from us</strong> below and on the{" "}
+            <a href="/developers/webhooks" className="text-primary font-semibold hover:underline">
+              Webhooks
+            </a>{" "}
+            page. Then match it to the original purchase and activate it once.
+          </li>
+          <li>
+            Your <Code>2xx</Code> to our webhook proves only that your server received it. It does not prove the
+            customer is online. Track activation yourself.
+          </li>
+        </ul>
+        <div className="mt-4">
+          <CodeBlock language="json — collection.success">{MIXX_SUCCESS_WEBHOOK}</CodeBlock>
+        </div>
+        <p className="text-sm text-on-surface-variant leading-relaxed mt-4">
+          The payload, headers, signature and retries are the same as for every collection. <Code>fee</Code> and{" "}
+          <Code>net_amount</Code> above are illustrative.
+        </p>
+
+        <h3 className="text-base font-semibold text-on-surface mt-8 mb-3">Retries, errors and expiry</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-outline-variant/40">
+                <th className="py-2 pr-4 font-semibold text-on-surface">Situation</th>
+                <th className="py-2 font-semibold text-on-surface">What happens</th>
+              </tr>
+            </thead>
+            <tbody>
+              {MIXX_CASES.map((row) => (
+                <tr key={row.situation} className="border-b border-outline-variant/20 align-top">
+                  <td className="py-2 pr-4 text-on-surface">{row.situation}</td>
+                  <td className="py-2 text-on-surface-variant">{row.behaviour}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Callout title="A new attempt means a new token">
+          Each new request with a new <Code>Idempotency-Key</Code> creates a new order with a new token, and the
+          earlier token may still be payable. Before starting another attempt for the same purchase, check the status
+          of the previous one, and tell the customer not to pay twice.
+        </Callout>
       </section>
 
       <section className="mb-12">
