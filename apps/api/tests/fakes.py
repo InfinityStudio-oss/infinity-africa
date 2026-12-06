@@ -803,6 +803,8 @@ class _FakeRpcCall:
             return self._client._admin_overview_money(self._params)
         if self._fn_name == "update_withdrawal_automation_policy":
             return self._client._update_withdrawal_automation_policy(self._params)
+        if self._fn_name == "finalize_payout":
+            return self._client._finalize_payout(self._params)
         raise NotImplementedError(self._fn_name)
 
 
@@ -1555,6 +1557,138 @@ class FakeSupabaseClient:
                 "outcome": "authorized",
                 "reserved": str(total_debit),
                 "already_today": str(already),
+            }
+        )
+
+    def _finalize_payout(self, params: dict) -> _Result:
+        """Mirrors supabase/migrations/20261206120200_atomic_payout_finalization.sql.
+
+        Validates everything, then posts the entries (which raise before
+        mutating anything), and only then touches the payout, the parent
+        transaction and the outbox - so a refusal anywhere leaves all four
+        unchanged, as the real single transaction does. The row lock is not
+        mirrored (single-threaded); concurrency is covered by the real
+        Postgres tests.
+        """
+        from datetime import datetime, timezone
+        from decimal import Decimal
+
+        outcome = params["p_outcome"]
+        expected = params["p_expected_status"]
+        entries = params.get("p_entries") or []
+        if outcome not in ("successful", "failed"):
+            raise Exception(f"finalize_payout: outcome must be successful or failed, not {outcome}")  # noqa: TRY002
+        if expected not in ("processing", "needs_reconciliation"):
+            raise Exception(f"finalize_payout: cannot finalize from {expected}")  # noqa: TRY002
+        if not isinstance(entries, list) or not entries:
+            raise Exception("finalize_payout: no ledger entries")  # noqa: TRY002
+
+        payout_id = str(params["p_payout_id"])
+        payout = next((r for r in self.table("payouts")._table.rows if r["id"] == payout_id), None)
+        if payout is None:
+            raise Exception(f"finalize_payout: payout {payout_id} not found")  # noqa: TRY002
+        if payout.get("status") != expected:
+            return _Result({"applied": False, "status": payout.get("status")})
+
+        parents = [r for r in self.table("transactions")._table.rows if r.get("payout_id") == payout_id]
+        if len(parents) != 1:
+            raise Exception(  # noqa: TRY002
+                f"finalize_payout: payout {payout_id} has {len(parents)} parent transactions, expected 1"
+            )
+        parent = parents[0]
+
+        reserved = next(
+            (
+                a
+                for a in self.table("ledger_accounts")._table.rows
+                if a.get("merchant_id") == payout.get("merchant_id")
+                and a.get("purpose") == "payout_reserved"
+                and a.get("environment") == payout.get("environment")
+                and a.get("currency") == payout.get("currency")
+            ),
+            None,
+        )
+        if reserved is None:
+            raise Exception(f"finalize_payout: no payout_reserved account for payout {payout_id}")  # noqa: TRY002
+
+        debits = credits = reserved_debit = Decimal("0")
+        for entry in entries:
+            if str(entry.get("transaction_id")) != parent["id"]:
+                raise Exception("finalize_payout: entry is not on the payout's parent transaction")  # noqa: TRY002
+            if (entry.get("currency") or "") != payout.get("currency"):
+                raise Exception("finalize_payout: entry currency does not match payout currency")  # noqa: TRY002
+            amount = Decimal(str(entry["amount"]))
+            if amount <= 0:
+                raise Exception("finalize_payout: entry amount must be positive")  # noqa: TRY002
+            if entry.get("direction") == "debit":
+                debits += amount
+                if str(entry.get("ledger_account_id")) != reserved["id"]:
+                    raise Exception("finalize_payout: a payout may only debit its own reserve")  # noqa: TRY002
+                reserved_debit += amount
+            elif entry.get("direction") == "credit":
+                credits += amount
+            else:
+                raise Exception(f"finalize_payout: unknown direction {entry.get('direction')}")  # noqa: TRY002
+        if debits != credits:
+            raise Exception(f"finalize_payout: entries do not balance ({debits} <> {credits})")  # noqa: TRY002
+        if reserved_debit != Decimal(str(payout["total_debit"])):
+            raise Exception(  # noqa: TRY002
+                f"finalize_payout: reserve debit {reserved_debit} does not equal total_debit {payout['total_debit']}"
+            )
+
+        self._post_ledger_entries(entries)
+
+        parent["status"] = outcome
+        changes = params.get("p_payout_changes") or {}
+        now = datetime.now(timezone.utc).isoformat()
+        payout["status"] = outcome
+        for key in ("provider_transid", "provider_raw_response", "failure_code", "failure_reason"):
+            if key in changes:
+                payout[key] = changes[key]
+        payout["completed_at"] = now
+        payout["next_check_at"] = None
+        payout["updated_at"] = now
+
+        merchant = next(
+            (m for m in self.table("merchants")._table.rows if m["id"] == payout.get("merchant_id")), None
+        ) or {}
+        url = merchant.get("webhook_url")
+        subscribed = merchant.get("webhook_subscribed_events")
+        event_name = params["p_event_name"]
+        event_id = None
+        if not url or not str(url).strip():
+            webhook = "no_webhook_url"
+        elif subscribed and event_name not in subscribed:
+            webhook = "not_subscribed"
+        else:
+            row = self.table("webhook_events")._table.insert(
+                {
+                    "merchant_id": payout.get("merchant_id"),
+                    "event_name": event_name,
+                    "payload": {
+                        "event": event_name,
+                        "merchant_code": merchant.get("merchant_code"),
+                        **(params.get("p_event_payload") or {}),
+                        "status": payout["status"],
+                        "failure_code": payout.get("failure_code"),
+                        "failure_reason": payout.get("failure_reason"),
+                    },
+                    "target_url": url,
+                    "status": "pending",
+                    "attempts": 0,
+                }
+            )
+            event_id = row.get("id")
+            webhook = "queued"
+
+        return _Result(
+            {
+                "applied": True,
+                "status": payout["status"],
+                "transaction_id": parent["id"],
+                "webhook": webhook,
+                "webhook_event_id": event_id,
+                "payout": dict(payout),
             }
         )
 

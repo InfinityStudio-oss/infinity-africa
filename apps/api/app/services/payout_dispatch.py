@@ -26,6 +26,15 @@ reconciliation all find the row already moved on and do nothing. The
 ledger is the second line - payout_reserved may not go negative, so a
 settle or release that slipped through the first guard still fails rather
 than inventing money.
+
+Settling and releasing are one database transaction
+(public.finalize_payout): the status change, the ledger entries, the
+parent transaction and the merchant's webhook outbox row commit together
+or not at all. Before that function existed they were four requests, and
+a failure after the first left a terminal payout whose reserve was never
+posted - which nothing would ever retry. If finalization fails now, the
+payout is still in its previous status and is parked for reconciliation,
+which asks the provider again and never re-sends.
 """
 
 import logging
@@ -35,16 +44,16 @@ from decimal import Decimal
 
 from supabase import Client
 
+from app.core.cache import invalidate_merchant_display
 from app.core.errors import ConflictError, NotFoundError
 from app.services.audit import write_audit_log
 from app.services.crud import get_by_id
-from app.services.ledger import post_payout_release, post_payout_settlement
+from app.services.ledger import build_payout_release_entries, build_payout_settlement_entries
 from app.services.selcom_business.client import (
     SelcomBusinessMisconfiguredError,
     get_selcom_business_client,
 )
 from app.services.selcom_business.schemas import SelcomBusinessResult
-from app.services.webhooks import enqueue_webhook_event
 
 logger = logging.getLogger("infinity.payouts")
 
@@ -57,6 +66,24 @@ _RECONCILE_BACKOFF_SECONDS = (60, 300, 900, 3600)
 
 # Terminal: nothing further to do, and the reserve has been accounted for.
 TERMINAL_STATUSES = ("successful", "failed", "cancelled", "reversed")
+
+# How long a claimed dispatch is assumed to still be waiting on the
+# provider. Longer than the provider client's own timeout.
+_IN_FLIGHT_GRACE = timedelta(minutes=10)
+
+
+def _log_if_contradictory(payout_id: uuid.UUID, *, recorded: str | None, reported: str | None) -> None:
+    """A provider answer that disagrees with an outcome already committed:
+    paid after we released, or declined after we settled. Nothing is
+    changed automatically - which one is true needs a person and the
+    provider's statement - but it must never pass silently."""
+    if recorded in ("successful", "failed") and reported in ("successful", "failed") and recorded != reported:
+        logger.error(
+            "payout_outcome_contradiction id=%s recorded=%s provider_now_reports=%s",
+            payout_id,
+            recorded,
+            reported,
+        )
 
 
 def _now() -> datetime:
@@ -145,6 +172,34 @@ async def dispatch_payout(client: Client, payout: dict) -> str:
     """
     payout_id = uuid.UUID(payout["id"])
 
+    # A `processing` payout that has already been claimed was interrupted:
+    # the worker died, or the process restarted, somewhere between claiming
+    # it and recording the answer. Nothing moves a payout back to
+    # `processing`, so there is no other way to get here. Whether the
+    # provider received it is unknown, and re-sending an unknown payout is
+    # the one action in this module that can pay twice. Park it; the
+    # reconciler asks the provider instead of sending again.
+    #
+    # A claim younger than _IN_FLIGHT_GRACE may still be waiting on the
+    # provider in another worker, so it is left alone this pass.
+    if int(payout.get("dispatch_attempts") or 0) > 0:
+        last = payout.get("last_dispatched_at")
+        if last:
+            try:
+                last_at = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+            except ValueError:
+                last_at = None
+            if last_at is not None and _now() - last_at < _IN_FLIGHT_GRACE:
+                logger.info("payout_dispatch_skipped id=%s reason=in_flight", payout_id)
+                return payout.get("status", "unknown")
+        logger.error("payout_dispatch_interrupted id=%s attempts=%s", payout_id, payout.get("dispatch_attempts"))
+        return _park_for_reconciliation(
+            client,
+            payout=payout,
+            failure_code="dispatch_interrupted",
+            failure_reason="A previous dispatch did not record an outcome; the provider will be asked rather than sent the payout again.",
+        )
+
     # Resolve the provider BEFORE claiming the row.
     #
     # This is what decides which Selcom the money goes to, and it is the
@@ -222,7 +277,28 @@ async def dispatch_payout(client: Client, payout: dict) -> str:
             failure_reason=f"The provider request did not complete ({type(exc).__name__}).",
         )
 
-    return apply_provider_result(client, payout=claimed, result=result)
+    try:
+        return apply_provider_result(client, payout=claimed, result=result)
+    except Exception as exc:  # noqa: BLE001 - the provider answered; we failed to record it
+        # Nothing was committed if the database refused, and the payout is
+        # still `processing` with an attempt recorded. Parking it now means
+        # the reconciler asks the provider again and re-applies the answer
+        # through finalize_payout; leaving it would reach the interrupted
+        # guard above on the next pass anyway, later. If the finalization
+        # did commit and only the reply was lost, the park matches nothing.
+        logger.error(
+            "payout_finalize_error id=%s provider_status=%s error=%s",
+            payout_id,
+            result.status,
+            type(exc).__name__,
+        )
+        return _park_for_reconciliation(
+            client,
+            payout=claimed,
+            failure_code="finalization_failed",
+            failure_reason="The provider answered but the outcome could not be recorded; it will be checked again.",
+            raw_response=result.raw_response,
+        )
 
 
 def apply_provider_result(
@@ -240,6 +316,7 @@ def apply_provider_result(
     from_status = payout["status"]
 
     if from_status in TERMINAL_STATUSES:
+        _log_if_contradictory(payout_id, recorded=from_status, reported=result.status)
         logger.info(
             "payout_result_ignored id=%s status=%s reason=already_terminal", payout_id, from_status
         )
@@ -260,75 +337,97 @@ def apply_provider_result(
     )
 
 
-def _emit_payout_event(client: Client, *, payout: dict, event_name: str) -> None:
-    """Tell the merchant what happened to one payout.
+def _payout_event_payload(payout: dict) -> dict:
+    """What the merchant is told about one payout. Only terminal outcomes
+    are ever sent: needs_reconciliation means "we do not know yet", and
+    telling a partner about that invites exactly the retry that pays twice.
 
-    Only terminal outcomes. A payout in flight has nothing to report,
-    and needs_reconciliation in particular means "we do not know yet" -
-    telling a partner about that invites exactly the retry that pays
-    twice.
+    `environment` matters: there is one webhook URL per merchant, with no
+    sandbox/live separation, so a sandbox payout notifies the same endpoint
+    a live one does. finalize_payout overwrites status and the failure
+    fields with the values it committed."""
+    return {
+        "payout_id": payout["id"],
+        "reference": payout.get("provider_reference"),
+        "status": payout.get("status"),
+        "environment": payout.get("environment"),
+        "amount": str(payout.get("amount")),
+        "fee_amount": str(payout.get("fee_amount")),
+        "total_debit": str(payout.get("total_debit")),
+        "currency": payout.get("currency"),
+        "beneficiary_id": payout.get("beneficiary_id"),
+        "failure_code": payout.get("failure_code"),
+        "failure_reason": payout.get("failure_reason"),
+    }
 
-    The `environment` field is in the payload and it matters: there is
-    one webhook URL per merchant, with no sandbox/live separation, so a sandbox
-    payout notifies the same endpoint a live one does. A receiver that
-    ignores this field will credit a customer for money that never
-    moved. The docs say so in as many words.
 
-    Best-effort by design, like every other emit in this codebase: a
-    webhook that cannot be queued must never unwind a money decision
-    that has already been posted to the ledger.
-    """
-    try:
-        enqueue_webhook_event(
-            client,
-            merchant_id=uuid.UUID(payout["merchant_id"]),
-            event_name=event_name,
-            payload={
-                "payout_id": payout["id"],
-                "reference": payout.get("provider_reference"),
-                "status": payout.get("status"),
-                "environment": payout.get("environment"),
-                "amount": str(payout.get("amount")),
-                "fee_amount": str(payout.get("fee_amount")),
-                "total_debit": str(payout.get("total_debit")),
-                "currency": payout.get("currency"),
-                "beneficiary_id": payout.get("beneficiary_id"),
-                "failure_code": payout.get("failure_code"),
-                "failure_reason": payout.get("failure_reason"),
-            },
+def _finalize(
+    client: Client,
+    *,
+    payout: dict,
+    expected_status: str,
+    outcome: str,
+    changes: dict,
+    entries: list[dict],
+    event_name: str,
+) -> dict | None:
+    """Settle or release in one database transaction. Returns the updated
+    payout, or None if it was no longer in `expected_status` (a duplicate,
+    stale or concurrent outcome) - in which case nothing was posted.
+
+    Raises if the database refused or did not answer. Nothing was
+    committed in the first case; in the second it may have been, and a
+    retry is safe either way because a committed finalization leaves the
+    payout terminal and the retry then finds nothing to apply."""
+    response = client.rpc(
+        "finalize_payout",
+        {
+            "p_payout_id": payout["id"],
+            "p_expected_status": expected_status,
+            "p_outcome": outcome,
+            "p_payout_changes": changes,
+            "p_entries": entries,
+            "p_event_name": event_name,
+            "p_event_payload": _payout_event_payload(payout),
+        },
+    ).execute()
+    data = response.data if isinstance(response.data, dict) else {}
+    if not data.get("applied"):
+        _log_if_contradictory(uuid.UUID(payout["id"]), recorded=data.get("status"), reported=outcome)
+        logger.info(
+            "payout_finalize_skipped id=%s reason=no_longer_%s now=%s",
+            payout["id"],
+            expected_status,
+            data.get("status"),
         )
-    except Exception:
-        logger.exception("payout_webhook_enqueue_failed id=%s event=%s", payout.get("id"), event_name)
+        return None
+
+    invalidate_merchant_display(uuid.UUID(payout["merchant_id"]))
+    webhook = data.get("webhook")
+    if webhook != "queued":
+        # Not an error - the merchant chose this - but it is the difference
+        # between "told" and "not told", so it is logged every time.
+        logger.warning("payout_webhook_not_queued id=%s event=%s reason=%s", payout["id"], event_name, webhook)
+    return data.get("payout") or {}
 
 
 def _settle(client: Client, *, payout: dict, result: SelcomBusinessResult) -> str:
     payout_id = uuid.UUID(payout["id"])
     transaction_id = _parent_transaction_id(client, payout_id)
     if transaction_id is None:
+        # Cannot be settled without the parent the reserve hangs off. Parked,
+        # not left `processing`: a processing payout is re-dispatched, and
+        # this one has already been paid.
         logger.error("payout_settle_no_transaction id=%s", payout_id)
-        return payout["status"]
+        return _park_for_reconciliation(
+            client,
+            payout=payout,
+            failure_code="ledger_link_missing",
+            failure_reason="The provider reported this payout paid, but its ledger record could not be found.",
+            raw_response=result.raw_response,
+        )
 
-    moved = _transition(
-        client,
-        payout_id=payout_id,
-        expected_status=payout["status"],
-        changes={
-            "status": "successful",
-            "provider_transid": result.receipt or result.transaction_id,
-            "provider_raw_response": result.raw_response or None,
-            "failure_code": None,
-            "failure_reason": None,
-            "completed_at": _now().isoformat(),
-            "next_check_at": None,
-        },
-    )
-    if moved is None:
-        # Someone else resolved it between our read and our write. Posting
-        # the settlement anyway would double-debit the reserve.
-        logger.info("payout_settle_skipped id=%s reason=lost_the_transition", payout_id)
-        return payout["status"]
-
-    post_payout_settlement(
+    entries = build_payout_settlement_entries(
         client,
         transaction_id=transaction_id,
         merchant_id=uuid.UUID(payout["merchant_id"]),
@@ -337,11 +436,23 @@ def _settle(client: Client, *, payout: dict, result: SelcomBusinessResult) -> st
         environment=payout["environment"],
         fee_amount=Decimal(str(payout["fee_amount"])),
     )
-    client.table("transactions").update({"status": "successful"}).eq(
-        "id", str(transaction_id)
-    ).execute()
+    moved = _finalize(
+        client,
+        payout=payout,
+        expected_status=payout["status"],
+        outcome="successful",
+        changes={
+            "provider_transid": result.receipt or result.transaction_id,
+            "provider_raw_response": result.raw_response or None,
+            "failure_code": None,
+            "failure_reason": None,
+        },
+        entries=entries,
+        event_name="payout.success",
+    )
+    if moved is None:
+        return payout["status"]
     logger.info("payout_settled id=%s amount=%s", payout_id, payout["amount"])
-    _emit_payout_event(client, payout={**payout, **(moved or {})}, event_name="payout.success")
     return "successful"
 
 
@@ -357,26 +468,15 @@ def _release(client: Client, *, payout: dict, result: SelcomBusinessResult) -> s
     transaction_id = _parent_transaction_id(client, payout_id)
     if transaction_id is None:
         logger.error("payout_release_no_transaction id=%s", payout_id)
-        return payout["status"]
+        return _park_for_reconciliation(
+            client,
+            payout=payout,
+            failure_code="ledger_link_missing",
+            failure_reason="The provider declined this payout, but its ledger record could not be found.",
+            raw_response=result.raw_response,
+        )
 
-    moved = _transition(
-        client,
-        payout_id=payout_id,
-        expected_status=payout["status"],
-        changes={
-            "status": "failed",
-            "failure_code": "provider_declined",
-            "failure_reason": result.failure_reason or "The provider declined this payout.",
-            "provider_raw_response": result.raw_response or None,
-            "completed_at": _now().isoformat(),
-            "next_check_at": None,
-        },
-    )
-    if moved is None:
-        logger.info("payout_release_skipped id=%s reason=lost_the_transition", payout_id)
-        return payout["status"]
-
-    post_payout_release(
+    entries = build_payout_release_entries(
         client,
         transaction_id=transaction_id,
         merchant_id=uuid.UUID(payout["merchant_id"]),
@@ -384,11 +484,22 @@ def _release(client: Client, *, payout: dict, result: SelcomBusinessResult) -> s
         currency=payout["currency"],
         environment=payout["environment"],
     )
-    client.table("transactions").update({"status": "failed"}).eq(
-        "id", str(transaction_id)
-    ).execute()
+    moved = _finalize(
+        client,
+        payout=payout,
+        expected_status=payout["status"],
+        outcome="failed",
+        changes={
+            "failure_code": "provider_declined",
+            "failure_reason": result.failure_reason or "The provider declined this payout.",
+            "provider_raw_response": result.raw_response or None,
+        },
+        entries=entries,
+        event_name="payout.failed",
+    )
+    if moved is None:
+        return payout["status"]
     logger.info("payout_released id=%s total_debit=%s", payout_id, payout["total_debit"])
-    _emit_payout_event(client, payout={**payout, **(moved or {})}, event_name="payout.failed")
     return "failed"
 
 
@@ -595,22 +706,7 @@ def release_parked_payout(
     if transaction_id is None:
         raise ConflictError("This payout has no transaction behind it; its funds cannot be traced.")
 
-    moved = _transition(
-        client,
-        payout_id=payout_id,
-        expected_status="needs_reconciliation",
-        changes={
-            "status": "failed",
-            "failure_code": "released_by_admin",
-            "failure_reason": reason,
-            "completed_at": _now().isoformat(),
-            "next_check_at": None,
-        },
-    )
-    if moved is None:
-        raise ConflictError("This payout changed while you were looking at it. Reload and check again.")
-
-    post_payout_release(
+    entries = build_payout_release_entries(
         client,
         transaction_id=transaction_id,
         merchant_id=uuid.UUID(payout["merchant_id"]),
@@ -618,7 +714,19 @@ def release_parked_payout(
         currency=payout["currency"],
         environment=payout["environment"],
     )
-    client.table("transactions").update({"status": "failed"}).eq("id", str(transaction_id)).execute()
+    # Status, ledger release, parent transaction and the merchant's
+    # payout.failed webhook commit together or not at all.
+    moved = _finalize(
+        client,
+        payout=payout,
+        expected_status="needs_reconciliation",
+        outcome="failed",
+        changes={"failure_code": "released_by_admin", "failure_reason": reason},
+        entries=entries,
+        event_name="payout.failed",
+    )
+    if moved is None:
+        raise ConflictError("This payout changed while you were looking at it. Reload and check again.")
 
     write_audit_log(
         client,
@@ -642,8 +750,6 @@ def release_parked_payout(
         payout["total_debit"],
         actor_id,
     )
-    # The merchant is told, same as any other confirmed failure. They
-    # have money back and a payout that will never complete; finding
-    # that out by polling days later is not good enough.
-    _emit_payout_event(client, payout={**payout, **moved}, event_name="payout.failed")
+    # The merchant's payout.failed webhook was queued by finalize_payout in
+    # the same transaction as the release.
     return moved
