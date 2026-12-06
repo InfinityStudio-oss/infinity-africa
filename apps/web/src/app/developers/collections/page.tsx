@@ -176,7 +176,7 @@ export default function CollectionsApiPage() {
           message differs (&quot;Selcom Pesa prompt sent. Please approve in your Selcom Pesa app.&quot;).
         </p>
         <p className="text-xs text-on-surface-variant leading-relaxed mt-3">
-          Mixx by Yas below TZS 1,000: for businesses that have it enabled, <Code>/wallet-push</Code> with{" "}
+          Mixx by Yas below TZS 1,000: <Code>/wallet-push</Code> with{" "}
           <Code>accepts_next_actions: [&quot;manual_ussd&quot;]</Code> returns a payment token and USSD instructions
           instead of sending a push. See{" "}
           <a

@@ -153,7 +153,10 @@ describe("DirectWalletPushPage Mixx by Yas below TZS 1,000 section", () => {
     expect(section.textContent).not.toContain("Payment prompt sent");
   });
 
-  it("says the route is only for enabled businesses", () => {
-    expect(mixxSection().textContent).toContain("Available to enabled businesses only");
+  it("says the route is open to every business, behind the request opt-in", () => {
+    const text = mixxSection().textContent ?? "";
+
+    expect(text).toContain("Available to every business");
+    expect(text).not.toMatch(/enabled businesses|enabled for the business|help@infinitypay\.me/);
   });
 });
