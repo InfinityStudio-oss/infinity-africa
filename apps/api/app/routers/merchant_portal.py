@@ -2015,6 +2015,12 @@ def create_my_api_key(
             "key_last4": last4,
             "hashed_key": hash_api_key(plaintext),
             "scopes": payload.scopes,
+            # Validated against scopes by ApiKeyCreate, and checked against
+            # the merchant's payout enablement by the database trigger
+            # api_keys_payout_requires_enablement. It was never written
+            # here, so every key from the Payout Keys tab was stored as
+            # 'standard' and authentication stripped its payout scopes.
+            "key_type": payload.key_type,
             "status": "active",
             "ip_whitelist_enabled": payload.ip_whitelist_enabled,
             "continue_without_ip_whitelist": payload.continue_without_ip_whitelist,
@@ -2041,6 +2047,7 @@ def create_my_api_key(
         resource_id=uuid.UUID(row["id"]),
         metadata={
             "environment": payload.environment,
+            "key_type": payload.key_type,
             "scopes": payload.scopes,
             "ip_whitelist_enabled": payload.ip_whitelist_enabled,
             "allowed_ip_count": len(payload.allowed_ips),
@@ -2057,6 +2064,7 @@ def create_my_api_key(
             key_prefix=row["key_prefix"],
             key_last4=row["key_last4"],
             scopes=row["scopes"],
+            key_type=row.get("key_type") or "standard",
             ip_whitelist_enabled=row["ip_whitelist_enabled"],
             continue_without_ip_whitelist=row["continue_without_ip_whitelist"],
             plaintext_key=plaintext,
