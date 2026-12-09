@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { OverviewDashboard } from "@/components/merchant/overview-dashboard";
 import { PendingVerificationBanner } from "@/components/portal/pending-verification-banner";
 import { PortalShell } from "@/components/portal/portal-shell";
+import { storedPortalRole } from "@/lib/portal/role-preference-server";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import { getOnboardingStatus } from "@/lib/onboarding/api";
 import { redirectIfSuspended } from "@/lib/onboarding/guard";
@@ -43,7 +44,7 @@ export default async function MerchantOverviewPage() {
   const isPending = onboarding.account_status === AccountStatus.PENDING_VERIFICATION;
 
   return (
-    <PortalShell
+    <PortalShell initialRole={await storedPortalRole()}
       banner={isPending ? <PendingVerificationBanner /> : null}
       verified={onboarding.account_status === AccountStatus.VERIFIED}
     >

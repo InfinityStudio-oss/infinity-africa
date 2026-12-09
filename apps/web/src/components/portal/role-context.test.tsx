@@ -128,3 +128,43 @@ describe("RoleProvider when localStorage works", () => {
     expect(screen.getByTestId("role")).toHaveTextContent(UserRole.MERCHANT_ADMIN);
   });
 });
+
+describe("RoleProvider with a role the server read from its cookie", () => {
+  afterEach(() => {
+    document.cookie = "infinity_portal_role=; Path=/; Max-Age=0";
+  });
+
+  it("renders that role on the very first render, so server and browser agree", () => {
+    render(
+      <RoleProvider initialRole={UserRole.DEVELOPER}>
+        <Probe />
+      </RoleProvider>,
+    );
+
+    expect(screen.getByTestId("role")).toHaveTextContent(UserRole.DEVELOPER);
+  });
+
+  it("keeps the server's role even when localStorage holds an older choice", () => {
+    window.localStorage.setItem("infinity_portal_role", UserRole.MERCHANT_STAFF);
+
+    render(
+      <RoleProvider initialRole={UserRole.DEVELOPER}>
+        <Probe />
+      </RoleProvider>,
+    );
+
+    expect(screen.getByTestId("role")).toHaveTextContent(UserRole.DEVELOPER);
+  });
+
+  it("writes a switch to the cookie as well, for the next server render", () => {
+    render(
+      <RoleProvider>
+        <Probe />
+      </RoleProvider>,
+    );
+
+    fireEvent.click(screen.getByText("switch"));
+
+    expect(document.cookie).toContain(`infinity_portal_role=${UserRole.MERCHANT_STAFF}`);
+  });
+});

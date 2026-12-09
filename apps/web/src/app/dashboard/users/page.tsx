@@ -5,6 +5,7 @@ import { getOnboardingStatus } from "@/lib/onboarding/api";
 import { redirectIfSuspended } from "@/lib/onboarding/guard";
 import { AccountStatus } from "@infinity/shared";
 import { PortalShell } from "@/components/portal/portal-shell";
+import { storedPortalRole } from "@/lib/portal/role-preference-server";
 import { UsersView } from "@/components/merchant/users-view";
 
 export const metadata = {
@@ -21,7 +22,7 @@ export default async function MerchantUsersPage() {
   }
 
   return (
-    <PortalShell verified={onboarding.account_status === AccountStatus.VERIFIED}>
+    <PortalShell initialRole={await storedPortalRole()} verified={onboarding.account_status === AccountStatus.VERIFIED}>
       <UsersView />
     </PortalShell>
   );

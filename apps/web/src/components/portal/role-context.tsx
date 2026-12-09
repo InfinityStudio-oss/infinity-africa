@@ -2,9 +2,10 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 
+import { parsePortalRole, PORTAL_ROLE_KEY, writePortalRoleCookie } from "@/lib/portal/role-preference";
 import { UserRole } from "@/lib/portal/roles";
 
-const STORAGE_KEY = "infinity_portal_role";
+const STORAGE_KEY = PORTAL_ROLE_KEY;
 const DEFAULT_ROLE = UserRole.MERCHANT_ADMIN;
 
 interface RoleContextValue {
@@ -41,10 +42,7 @@ const RoleContext = createContext<RoleContextValue>({
  */
 function readStoredRole(): UserRole | null {
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    return stored && Object.values(UserRole).includes(stored as UserRole)
-      ? (stored as UserRole)
-      : null;
+    return parsePortalRole(window.localStorage.getItem(STORAGE_KEY));
   } catch {
     return null;
   }
@@ -61,24 +59,42 @@ function writeStoredRole(role: UserRole): void {
   }
 }
 
-export function RoleProvider({ children }: { children: React.ReactNode }) {
-  const [role, setRoleState] = useState<UserRole>(DEFAULT_ROLE);
+export function RoleProvider({
+  children,
+  initialRole,
+}: {
+  children: React.ReactNode;
+  /** The remembered role, read from its cookie by the server
+   * (lib/portal/role-preference-server.ts). Server and browser then render
+   * the same navigation from the first frame. Undefined when no cookie is
+   * stored. */
+  initialRole?: UserRole;
+}) {
+  const [role, setRoleState] = useState<UserRole>(initialRole ?? DEFAULT_ROLE);
 
   useEffect(() => {
+    // A role the server already rendered needs nothing more here.
+    if (initialRole) return;
+    // Only a browser that chose a role before the cookie existed lands
+    // here: its choice is still in localStorage alone. Adopt it once and
+    // copy it into the cookie, so every later hard refresh is rendered
+    // with it by the server and never shows the default menu first.
+    //
+    // A post-mount sync, not a lazy useState initializer: the server has
+    // no localStorage, so reading it during render would desync from the
+    // server HTML and produce a hydration mismatch in role-gated UI below.
     const stored = readStoredRole();
     if (stored) {
-      // Deliberately a post-mount sync, not a derivable-from-props value: the
-      // stored role is only knowable client-side (SSR has no localStorage),
-      // so a lazy useState initializer would desync from the server-rendered
-      // default and produce a hydration mismatch in role-gated UI below.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setRoleState(stored);
+      writePortalRoleCookie(stored);
     }
-  }, []);
+  }, [initialRole]);
 
   const setRole = (next: UserRole) => {
     setRoleState(next);
     writeStoredRole(next);
+    writePortalRoleCookie(next);
   };
 
   return <RoleContext.Provider value={{ role, setRole }}>{children}</RoleContext.Provider>;

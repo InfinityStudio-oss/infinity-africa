@@ -6,6 +6,7 @@ import { redirectIfSuspended } from "@/lib/onboarding/guard";
 import { PageHeader } from "@/components/portal/page-header";
 import { AccountStatus } from "@infinity/shared";
 import { PortalShell } from "@/components/portal/portal-shell";
+import { storedPortalRole } from "@/lib/portal/role-preference-server";
 import { UpdatePasswordForm } from "@/components/auth/update-password-form";
 import { NotificationSettingsCard } from "@/components/merchant/notification-settings-card";
 
@@ -23,7 +24,7 @@ export default async function MerchantSettingsPage() {
   }
 
   return (
-    <PortalShell verified={onboarding.account_status === AccountStatus.VERIFIED}>
+    <PortalShell initialRole={await storedPortalRole()} verified={onboarding.account_status === AccountStatus.VERIFIED}>
       <div className="space-y-8">
         <PageHeader title="Settings" description="Manage your account security and notifications." />
         <NotificationSettingsCard />

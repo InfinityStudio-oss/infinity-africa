@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { PLATFORM_FONT_CLASSES } from "@/lib/fonts";
-import { isPathAllowedForRole, USER_ROLE_LABELS } from "@/lib/portal/roles";
+import { isPathAllowedForRole, USER_ROLE_LABELS, UserRole } from "@/lib/portal/roles";
 
 import { EmptyState } from "./empty-state";
 import { RoleProvider, useRole } from "./role-context";
@@ -44,8 +44,13 @@ export function PortalShell({
   children,
   banner,
   verified = true,
+  initialRole,
 }: {
   children: React.ReactNode;
+  /** The remembered "view as" role from its cookie, read on the server by
+   * storedPortalRole(). Lets the server render the right navigation, so a
+   * hard refresh never shows the default menu first. */
+  initialRole?: UserRole;
   banner?: React.ReactNode;
   /** Whether this merchant has been approved. Defaults to true so a
    * caller that does not know (and therefore shows no pending banner
@@ -65,7 +70,7 @@ export function PortalShell({
     : "on-gradient pt-20 md:pt-24 pb-16 px-4 md:px-8 md:ml-64 max-w-[1280px] mx-auto space-y-8";
 
   return (
-    <RoleProvider>
+    <RoleProvider initialRole={initialRole}>
       {/* app-gradient-surface paints the slate-blue wash; bg-background
           stays as the opaque fallback underneath it. */}
       <div

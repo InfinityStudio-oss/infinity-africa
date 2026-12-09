@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/supabase/protected-route";
 import { getOnboardingStatus } from "@/lib/onboarding/api";
 import { redirectIfSuspended } from "@/lib/onboarding/guard";
 import { PortalShell } from "@/components/portal/portal-shell";
+import { storedPortalRole } from "@/lib/portal/role-preference-server";
 import { PendingVerificationBanner } from "@/components/portal/pending-verification-banner";
 import { AccountStatus } from "@infinity/shared";
 import { uiPreviewEnabled } from "@/lib/auth/ui-preview";
@@ -25,7 +26,7 @@ export default async function PortalLayout({
     if (!onboarding || onboarding.next_path === "/onboarding") redirect("/onboarding");
 
     return (
-      <PortalShell
+      <PortalShell initialRole={await storedPortalRole()}
         banner={onboarding.account_status === AccountStatus.PENDING_VERIFICATION ? <PendingVerificationBanner /> : null}
         verified={onboarding.account_status === AccountStatus.VERIFIED}
       >
@@ -34,5 +35,5 @@ export default async function PortalLayout({
     );
   }
 
-  return <PortalShell>{children}</PortalShell>;
+  return <PortalShell initialRole={await storedPortalRole()}>{children}</PortalShell>;
 }

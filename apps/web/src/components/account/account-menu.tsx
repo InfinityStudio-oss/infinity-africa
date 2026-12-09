@@ -21,7 +21,11 @@ function initials(name: string | null, email: string | null): string {
       .join("")
       .toUpperCase();
   }
-  return email ? email[0].toUpperCase() : "?";
+  // Nothing rather than "?" while the profile is still loading: the
+  // merchant header fetches it after the page has painted, so a "?" was
+  // the first thing shown on every hard refresh before the real initials
+  // replaced it. The empty circle keeps the same size, so nothing moves.
+  return email ? email[0].toUpperCase() : "";
 }
 
 /** The header account menu for both portals, laid out like Infinity
