@@ -129,6 +129,41 @@ describe("WebhookEndpointsTable", () => {
     expect(search.className).toContain("placeholder:text-on-surface-variant");
   });
 
+  it("applies a filter as soon as it is picked, without pressing Apply", async () => {
+    const { WebhookEndpointsTable } = await import("./webhook-endpoints-table");
+    render(<WebhookEndpointsTable {...base} rows={[row()]} />);
+
+    fireEvent.change(screen.getByLabelText("Review state"), { target: { value: "escalated" } });
+    expect(push).toHaveBeenLastCalledWith("/super-admin/webhook-endpoints?review_state=escalated");
+
+    fireEvent.change(screen.getByLabelText("Webhook configured"), { target: { value: "unconfigured" } });
+    expect(push).toHaveBeenLastCalledWith(
+      "/super-admin/webhook-endpoints?review_state=escalated&configured=unconfigured",
+    );
+  });
+
+  it("draws text that sits on the dark gradient in light ink", async () => {
+    // Clear, the page count and Previous/Next are not on a panel. In panel
+    // ink they were dark-on-dark and effectively invisible.
+    const { WebhookEndpointsTable } = await import("./webhook-endpoints-table");
+    render(<WebhookEndpointsTable {...base} search="uhuru" rows={[row()]} total={45} totalPages={3} />);
+
+    expect(screen.getByRole("button", { name: "Clear" }).className).toContain("on-gradient");
+    expect(screen.getByText(/Page 1 of 3/).className).toContain("on-gradient-muted");
+    for (const name of ["Previous", "Next"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.className).toContain("on-gradient");
+      expect(button.className).not.toContain("text-on-surface-variant");
+    }
+  });
+
+  it("keeps the review form's Close button in panel ink", async () => {
+    const { WebhookEndpointsTable } = await import("./webhook-endpoints-table");
+    render(<WebhookEndpointsTable {...base} rows={[row()]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("button", { name: "Close" }).className).toContain("text-on-surface-variant");
+  });
+
   it("opens the review form with the four states and a private note field", async () => {
     const { WebhookEndpointsTable } = await import("./webhook-endpoints-table");
     render(<WebhookEndpointsTable {...base} rows={[row({ review_note: "Checked BRELA" })]} />);

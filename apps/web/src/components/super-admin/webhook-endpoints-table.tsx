@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useActionState, useState } from "react";
+import { Fragment, useActionState, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
 
 import { tdClass, thClass } from "@/components/portal/card";
@@ -277,6 +277,10 @@ export function WebhookEndpointsTable({
   const [term, setTerm] = useState(search);
   const [stateFilter, setStateFilter] = useState(reviewState);
   const [configuredFilter, setConfiguredFilter] = useState(configured);
+  // A filter change re-renders the page on the server, which takes a
+  // moment. Without this the screen did nothing visible in between, and
+  // read as a button that was not responding.
+  const [pending, startTransition] = useTransition();
 
   function go(next: { q?: string; review_state?: string; configured?: string; page?: number }) {
     const query = new URLSearchParams(params.toString());
@@ -293,7 +297,9 @@ export function WebhookEndpointsTable({
     if (filtersChanged) query.delete("page");
     if (next.page !== undefined) query.set("page", String(next.page));
     const qs = query.toString();
-    router.push(`/super-admin/webhook-endpoints${qs ? `?${qs}` : ""}`);
+    startTransition(() => {
+      router.push(`/super-admin/webhook-endpoints${qs ? `?${qs}` : ""}`);
+    });
   }
 
   const filtered = Boolean(search || reviewState || configured);
@@ -327,7 +333,13 @@ export function WebhookEndpointsTable({
         <select
           aria-label="Review state"
           value={stateFilter}
-          onChange={(event) => setStateFilter(event.target.value as WebhookReviewState | "")}
+          onChange={(event) => {
+            // Applies straight away - picking a filter and seeing nothing
+            // happen until Apply was the other half of "not responding".
+            const value = event.target.value as WebhookReviewState | "";
+            setStateFilter(value);
+            go({ q: term.trim(), review_state: value, configured: configuredFilter });
+          }}
           className={selectClass}
         >
           <option value="">All review states</option>
@@ -340,7 +352,11 @@ export function WebhookEndpointsTable({
         <select
           aria-label="Webhook configured"
           value={configuredFilter}
-          onChange={(event) => setConfiguredFilter(event.target.value as "configured" | "unconfigured" | "")}
+          onChange={(event) => {
+            const value = event.target.value as "configured" | "unconfigured" | "";
+            setConfiguredFilter(value);
+            go({ q: term.trim(), review_state: stateFilter, configured: value });
+          }}
           className={selectClass}
         >
           <option value="">Configured and not</option>
@@ -349,26 +365,29 @@ export function WebhookEndpointsTable({
         </select>
         <button
           type="submit"
-          className="rounded-lg bg-primary-container px-4 py-2 text-sm font-semibold text-on-primary hover:opacity-90"
+          disabled={pending}
+          className="rounded-lg bg-primary-container px-4 py-2 text-sm font-semibold text-on-primary hover:opacity-90 disabled:cursor-wait"
         >
-          Apply
+          {pending ? "Applying…" : "Apply"}
         </button>
         {filtered && (
           <button
             type="button"
+            disabled={pending}
             onClick={() => {
               setTerm("");
               setStateFilter("");
               setConfiguredFilter("");
               go({ q: "", review_state: "", configured: "" });
             }}
-            className="rounded-lg border border-outline-variant px-4 py-2 text-sm font-semibold text-on-surface-variant hover:bg-surface-container-low"
+            className="rounded-lg border border-white/40 px-4 py-2 text-sm font-semibold on-gradient hover:bg-white/10 disabled:cursor-wait"
           >
             Clear
           </button>
         )}
       </form>
 
+      <div aria-busy={pending} className={pending ? "opacity-60 transition-opacity" : "transition-opacity"}>
       {failure ? (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-center">
           <p className="text-sm font-semibold text-red-700">Webhook endpoints could not be loaded.</p>
@@ -403,27 +422,29 @@ export function WebhookEndpointsTable({
           </table>
         </div>
       )}
+      </div>
 
       {!failure && totalPages > 0 && (
         <div className="flex items-center justify-between">
-          <p className="text-xs text-on-surface-variant">
+          {/* On the gradient, not a panel - panel ink here was invisible. */}
+          <p className="text-xs on-gradient-muted">
             {total.toLocaleString()} {total === 1 ? "business" : "businesses"} · Page {page} of {Math.max(totalPages, 1)}
           </p>
           {totalPages > 1 && (
             <div className="flex gap-2">
               <button
                 type="button"
-                disabled={page <= 1}
+                disabled={page <= 1 || pending}
                 onClick={() => go({ page: page - 1 })}
-                className="rounded-lg border border-outline-variant px-3 py-1.5 text-xs font-semibold text-on-surface-variant disabled:opacity-40 hover:bg-surface-container-low"
+                className="rounded-lg border border-white/40 px-3 py-1.5 text-xs font-semibold on-gradient hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
               >
                 Previous
               </button>
               <button
                 type="button"
-                disabled={page >= totalPages}
+                disabled={page >= totalPages || pending}
                 onClick={() => go({ page: page + 1 })}
-                className="rounded-lg border border-outline-variant px-3 py-1.5 text-xs font-semibold text-on-surface-variant disabled:opacity-40 hover:bg-surface-container-low"
+                className="rounded-lg border border-white/40 px-3 py-1.5 text-xs font-semibold on-gradient hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
               >
                 Next
               </button>

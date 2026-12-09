@@ -180,6 +180,9 @@ export function NotificationEmailTable({
   const router = useRouter();
   const params = useSearchParams();
   const [term, setTerm] = useState(search);
+  // Searching re-renders the page on the server; without a pending state
+  // the screen showed nothing happening in the meantime.
+  const [searching, startSearch] = useTransition();
 
   function go(next: { q?: string; page?: number }) {
     const query = new URLSearchParams(params.toString());
@@ -192,7 +195,9 @@ export function NotificationEmailTable({
       query.delete("page");
     }
     if (next.page !== undefined) query.set("page", String(next.page));
-    router.push(`/super-admin/notifications/email?${query.toString()}`);
+    startSearch(() => {
+      router.push(`/super-admin/notifications/email?${query.toString()}`);
+    });
   }
 
   return (
@@ -210,13 +215,16 @@ export function NotificationEmailTable({
           onChange={(event) => setTerm(event.target.value)}
           placeholder="Search by business name or ID"
           aria-label="Search businesses"
-          className="flex-1 min-w-[16rem] rounded-lg border border-outline-variant bg-transparent px-3 py-2 text-sm text-on-surface placeholder-outline focus:outline-none focus:border-primary-container"
+          // Light panel, not transparent: this form sits on the admin gradient,
+          // where transparent left typed text at 1.2:1.
+          className="flex-1 min-w-0 sm:min-w-[16rem] rounded-lg border border-surface-container-highest bg-surface-container-low px-3 py-2 text-sm text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary-container focus-visible:ring-2 focus-visible:ring-primary-container/40"
         />
         <button
           type="submit"
-          className="rounded-lg bg-primary-container px-4 py-2 text-sm font-semibold text-on-primary hover:opacity-90"
+          disabled={searching}
+          className="rounded-lg bg-primary-container px-4 py-2 text-sm font-semibold text-on-primary hover:opacity-90 disabled:cursor-wait"
         >
-          Search
+          {searching ? "Searching…" : "Search"}
         </button>
         {search && (
           <button
@@ -225,7 +233,7 @@ export function NotificationEmailTable({
               setTerm("");
               go({ q: "" });
             }}
-            className="rounded-lg border border-outline-variant px-4 py-2 text-sm font-semibold text-on-surface-variant hover:bg-surface-container-low"
+            className="rounded-lg border border-white/40 px-4 py-2 text-sm font-semibold on-gradient hover:bg-white/10 disabled:cursor-wait"
           >
             Clear
           </button>
@@ -261,23 +269,23 @@ export function NotificationEmailTable({
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
-          <p className="text-xs text-on-surface-variant">
+          <p className="text-xs on-gradient-muted">
             Page {page} of {totalPages}
           </p>
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={page <= 1}
+              disabled={page <= 1 || searching}
               onClick={() => go({ page: page - 1 })}
-              className="rounded-lg border border-outline-variant px-3 py-1.5 text-xs font-semibold text-on-surface-variant disabled:opacity-40 hover:bg-surface-container-low"
+              className="rounded-lg border border-white/40 px-3 py-1.5 text-xs font-semibold on-gradient hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
             >
               Previous
             </button>
             <button
               type="button"
-              disabled={page >= totalPages}
+              disabled={page >= totalPages || searching}
               onClick={() => go({ page: page + 1 })}
-              className="rounded-lg border border-outline-variant px-3 py-1.5 text-xs font-semibold text-on-surface-variant disabled:opacity-40 hover:bg-surface-container-low"
+              className="rounded-lg border border-white/40 px-3 py-1.5 text-xs font-semibold on-gradient hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
             >
               Next
             </button>
