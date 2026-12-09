@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 
 /**
@@ -18,10 +19,13 @@ export function LogOutButton({
   className,
   label = "Log out",
   pendingLabel = "Logging out…",
+  icon,
 }: {
   className?: string;
   label?: string;
   pendingLabel?: string;
+  /** Optional leading icon, e.g. in the account menu. */
+  icon?: ReactNode;
 }) {
   const { pending } = useFormStatus();
 
@@ -32,6 +36,7 @@ export function LogOutButton({
       className={className}
       aria-busy={pending}
     >
+      {icon}
       {pending ? pendingLabel : label}
     </button>
   );

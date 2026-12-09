@@ -9,12 +9,10 @@ import { AdminTopbar } from "./topbar";
 
 export function AdminShell({
   children,
-  notificationCount = 0,
   adminEmail = "",
   adminFullName = null,
 }: {
   children: React.ReactNode;
-  notificationCount?: number;
   adminEmail?: string;
   adminFullName?: string | null;
 }) {
@@ -27,7 +25,6 @@ export function AdminShell({
       <AdminSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <AdminTopbar
         onOpenSidebar={() => setSidebarOpen(true)}
-        notificationCount={notificationCount}
         adminEmail={adminEmail}
         adminFullName={adminFullName}
       />
