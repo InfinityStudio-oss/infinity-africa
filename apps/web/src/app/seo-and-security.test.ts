@@ -486,6 +486,7 @@ describe("Material Symbols icon font loading", () => {
   // over the UI on a hard refresh. The glyph IS the span's text content, so
   // the fix is entirely about never painting that text.
   const layoutSource = readFileSync(join(appDir, "layout.tsx"), "utf8");
+  const guardSource = readFileSync(join(appDir, "../lib/icons/icon-guard.ts"), "utf8");
   const globalsSource = readFileSync(join(appDir, "globals.css"), "utf8");
 
   it("requests the icon font with display=block, never display=swap", () => {
@@ -497,14 +498,15 @@ describe("Material Symbols icon font loading", () => {
 
   it("marks icons pending inline, before the first paint", () => {
     // Anything deferred runs after the frame this is meant to cover.
-    expect(layoutSource).toContain("icons-pending");
+    expect(layoutSource).toContain("ICON_GUARD_SCRIPT");
     expect(layoutSource).toContain("dangerouslySetInnerHTML");
+    expect(guardSource).toContain("icons-pending");
   });
 
   it("releases the pending guard even if the font never loads", () => {
     // Otherwise a blocked font would leave every icon permanently invisible.
-    expect(layoutSource).toMatch(/Date\.now\(\)-t0>\d+/);
-    expect(layoutSource).toContain("return show()");
+    expect(guardSource).toContain("Date.now()-t0>${ICON_GUARD_TIMEOUT_MS}");
+    expect(guardSource).toContain("return show()");
   });
 
   it("waits on document.fonts.check rather than the promise from load()", () => {
@@ -513,7 +515,7 @@ describe("Material Symbols icon font loading", () => {
     // declared yet, nothing matches, and the promise resolves within a
     // frame. The guard was being dropped before the font existed, which
     // is exactly when the ligature names show.
-    expect(layoutSource).toContain("document.fonts.check");
+    expect(guardSource).toContain("fs.check(F)");
   });
 
   it("declares the icon font-family locally, not only via Google's stylesheet", () => {
