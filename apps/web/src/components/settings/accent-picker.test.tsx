@@ -25,6 +25,14 @@ describe("AccentPicker", () => {
     expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBeNull();
   });
 
+  it("shows a live preview drawn from the accent tokens", () => {
+    render(<AccentPicker />);
+    const preview = screen.getByTestId("accent-preview");
+    expect(screen.getByText("Primary button")).toHaveClass("bg-primary-container");
+    expect(screen.getByText("Active menu item")).toHaveClass("bg-sidebar-active-bg");
+    expect(preview).toContainElement(screen.getByText("Link text"));
+  });
+
   it("the early script applies only known accents", () => {
     localStorage.setItem(ACCENT_STORAGE_KEY, "teal");
     new Function(ACCENT_BOOT_SCRIPT)();

@@ -48,6 +48,28 @@ export function AccentPicker() {
           );
         })}
       </div>
+      {/* A live preview drawn from the same tokens the portal uses, so the
+          choice shows here even on a page with no primary button or
+          highlighted sidebar item of its own (Super Admin's own Settings
+          page has neither, which made the picker look broken). */}
+      <div className="mt-5 rounded-xl border border-outline-variant p-4" data-testid="accent-preview">
+        <p className="text-xs font-semibold uppercase tracking-wide text-on-surface-variant">Preview</p>
+        <div className="mt-3 flex flex-wrap items-center gap-4">
+          <div className="flex items-center rounded-lg bg-sidebar p-1.5">
+            <span className="flex items-center gap-2 rounded-lg bg-sidebar-active-bg px-3 py-1.5 text-sm font-medium text-sidebar-active-text">
+              <Icon name="dashboard" filled className="text-[18px]" />
+              Active menu item
+            </span>
+          </div>
+          <span className="rounded-lg bg-primary-container px-4 py-2 text-sm font-medium text-on-primary">
+            Primary button
+          </span>
+          <span className="text-sm font-semibold text-primary">Link text</span>
+        </div>
+        <p className="mt-3 text-xs text-on-surface-variant">
+          Applies across the portal straight away. Gradient brand buttons and status colours stay the same.
+        </p>
+      </div>
     </Card>
   );
 }
