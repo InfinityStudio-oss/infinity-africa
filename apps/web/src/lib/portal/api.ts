@@ -11,7 +11,15 @@
  * No component should import mock-data.ts directly — only this file does.
  */
 
-import type { AiBriefing, AiChatMessage, AiChatReply, MerchantPlatformStatus } from "@/lib/ai/types";
+import type {
+  AiBriefing,
+  AiChatMessage,
+  AiChatReply,
+  AiKnowledgeEntry,
+  AiKnowledgeInput,
+  AiKnowledgeList,
+  MerchantPlatformStatus,
+} from "@/lib/ai/types";
 import type { AiLanguageChoice } from "@/lib/ai/i18n";
 import { getAccessTokenClient } from "@/lib/supabase/client-session";
 
@@ -1240,6 +1248,22 @@ export async function askInfinityAi(messages: AiChatMessage[], language: AiLangu
  * business only. No AI call; null when they cannot be loaded. */
 export async function getMerchantAiBriefing(): Promise<AiBriefing | null> {
   return apiGet<AiBriefing>("/v1/merchant/ai/briefing");
+}
+
+/** Infinity AI Knowledge for the signed-in business. Anyone who can use
+ * the assistant can read it; only an Admin can add or delete (enforced on
+ * the server, `can_edit` only hides the controls). Null when it cannot be
+ * loaded. */
+export async function getAiKnowledge(): Promise<AiKnowledgeList | null> {
+  return apiGet<AiKnowledgeList>("/v1/merchant/ai/knowledge");
+}
+
+export async function addAiKnowledge(input: AiKnowledgeInput): Promise<AiKnowledgeEntry> {
+  return apiWrite<AiKnowledgeEntry>("/v1/merchant/ai/knowledge", "POST", input);
+}
+
+export async function deleteAiKnowledge(id: string): Promise<void> {
+  await apiWrite<{ deleted: boolean }>(`/v1/merchant/ai/knowledge/${encodeURIComponent(id)}`, "DELETE", {});
 }
 
 /** One word per payment network, inferred from recent platform-wide

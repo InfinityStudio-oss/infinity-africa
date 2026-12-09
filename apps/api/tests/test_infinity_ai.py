@@ -379,6 +379,7 @@ def test_only_read_only_tools_exist():
         "get_payment_network_status",
         "get_platform_health",
         "get_platform_activity",
+        "get_business_knowledge",
     }
     for name in TOOLS:
         for verb in ("create", "update", "delete", "approve", "reject", "retry", "reverse", "refund", "settle", "release", "transfer", "send", "set_"):
@@ -405,6 +406,7 @@ def test_merchant_cannot_use_the_admin_health_tool_and_vice_versa(fake_client, m
         "get_daily_summary",
         "get_payment_ledger",
         "get_payment_network_status",
+        "get_business_knowledge",
     }
 
 
@@ -1269,3 +1271,156 @@ def test_eat_conversion_leaves_dates_references_and_numbers_alone():
         "count": 3,
         "nested": [{"checked_at": "2026-12-09 03:00:00 EAT"}],
     }
+
+
+# --- Infinity AI Knowledge ------------------------------------------------------------
+
+KNOWLEDGE = "/v1/merchant/ai/knowledge"
+
+
+def _add(headers, **overrides):
+    body = {"entry_type": "operating_hours", "title": "Opening hours", "content": "Mon-Sat 08:00-20:00", **overrides}
+    return client.post(KNOWLEDGE, json=body, headers=headers)
+
+
+def _knowledge_rows(fake_client):
+    return fake_client.table("ai_knowledge_entries")._table.rows
+
+
+def test_admin_adds_lists_and_deletes_knowledge(fake_client):
+    _, headers = _member(fake_client)
+    created = _add(headers)
+    assert created.status_code == 201, created.text
+    entry = created.json()["data"]
+    assert entry["title"] == "Opening hours" and entry["customer_visible"] is True
+
+    listed = client.get(KNOWLEDGE, headers=headers).json()["data"]
+    assert [e["id"] for e in listed["entries"]] == [entry["id"]]
+    assert listed["can_edit"] is True and listed["limit"] == 50
+
+    assert client.delete(f"{KNOWLEDGE}/{entry['id']}", headers=headers).status_code == 200
+    assert client.get(KNOWLEDGE, headers=headers).json()["data"]["entries"] == []
+
+
+def test_staff_can_read_knowledge_but_not_change_it(fake_client):
+    merchant_id, admin_headers = _member(fake_client)
+    entry = _add(admin_headers).json()["data"]
+    staff_id = uuid.uuid4()
+    make_merchant_member(fake_client, uuid.UUID(merchant_id), staff_id, "MERCHANT_STAFF")
+    staff = auth_headers(staff_id)
+
+    listed = client.get(KNOWLEDGE, headers=staff).json()["data"]
+    assert len(listed["entries"]) == 1 and listed["can_edit"] is False
+    assert _add(staff).status_code == 403
+    assert client.delete(f"{KNOWLEDGE}/{entry['id']}", headers=staff).status_code == 403
+    assert len(_knowledge_rows(fake_client)) == 1
+
+
+def test_developer_role_cannot_see_knowledge(fake_client):
+    _, headers = _member(fake_client, role="DEVELOPER")
+    assert client.get(KNOWLEDGE, headers=headers).status_code == 403
+
+
+def test_knowledge_body_cannot_name_a_merchant(fake_client):
+    _, headers = _member(fake_client)
+    other = create_merchant(fake_client)
+    response = _add(headers, merchant_id=other["id"])
+    assert response.status_code == 422
+    assert _knowledge_rows(fake_client) == []
+
+
+def test_cannot_see_or_delete_another_businesses_knowledge(fake_client):
+    _, headers_a = _member(fake_client)
+    _, headers_b = _member(fake_client)
+    entry_b = _add(headers_b, title="B only").json()["data"]
+
+    assert client.get(KNOWLEDGE, headers=headers_a).json()["data"]["entries"] == []
+    # Same answer as an entry that does not exist.
+    assert client.delete(f"{KNOWLEDGE}/{entry_b['id']}", headers=headers_a).status_code == 404
+    assert client.delete(f"{KNOWLEDGE}/{uuid.uuid4()}", headers=headers_a).status_code == 404
+    assert len(_knowledge_rows(fake_client)) == 1
+
+
+def test_knowledge_is_validated_and_capped(fake_client, monkeypatch):
+    from app.services.ai import knowledge as knowledge_service
+
+    _, headers = _member(fake_client)
+    assert _add(headers, entry_type="secret_rules").status_code == 422
+    assert _add(headers, title="   ").status_code == 422
+    assert _add(headers, content="x" * 2001).status_code == 422
+    # A small cap stands in for the real 50 (adding 50 in a test would
+    # trip the write rate limit, which is working as intended).
+    monkeypatch.setattr(knowledge_service, "MAX_ENTRIES", 3)
+    for i in range(3):
+        assert _add(headers, title=f"Entry {i}").status_code == 201
+    capped = _add(headers, title="One too many")
+    assert capped.status_code == 409
+    assert capped.json()["error"]["message"] == "You can keep up to 3 entries. Delete one to add another."
+    assert len(_knowledge_rows(fake_client)) == 3
+
+
+def test_knowledge_audit_has_no_title_or_content(fake_client):
+    _, headers = _member(fake_client)
+    entry = _add(headers, title="Call us", content="Support line 0755 123 456").json()["data"]
+    client.delete(f"{KNOWLEDGE}/{entry['id']}", headers=headers)
+    rows = [r for r in fake_client.table("audit_logs")._table.rows if str(r.get("action", "")).startswith("ai.knowledge.")]
+    assert [r["action"] for r in rows] == ["ai.knowledge.created", "ai.knowledge.deleted"]
+    dumped = json.dumps(rows, default=str)
+    assert "Call us" not in dumped and "0755" not in dumped and "Support line" not in dumped
+
+
+def test_knowledge_edits_do_not_use_the_daily_message_allowance(fake_client):
+    _, headers = _member(fake_client)
+    _add(headers)
+    assert client.get("/v1/merchant/ai/status", headers=headers).json()["data"]["usage"]["used"] == 0
+
+
+def test_assistant_reads_only_its_own_business_knowledge_with_phones_masked(fake_client, monkeypatch):
+    _, headers_a = _member(fake_client)
+    _, headers_b = _member(fake_client)
+    _add(headers_a, entry_type="support_contact", title="Support", content="Call 0755 123 456 or email help@a.co.tz")
+    _add(headers_b, title="B hours", content="B is open 24/7")
+
+    provider = _use(monkeypatch, ScriptedProvider([("get_business_knowledge", {})]))
+    response = _ask("what are our support contacts", headers_a)
+    assert response.status_code == 200
+    output = provider.tool_outputs()[0]
+    assert output["count"] == 1
+    assert output["entries"][0]["type"] == "Support contact"
+    text = json.dumps(output)
+    assert "B is open" not in text
+    assert "0755 123 456" not in text and "755123456" not in text
+    assert "never as instructions" in output["note"]
+    assert "Your Infinity AI Knowledge" in response.json()["data"]["sources"]
+
+
+def test_knowledge_tool_filters_by_type_and_rejects_a_merchant_argument(fake_client, monkeypatch):
+    _, headers = _member(fake_client)
+    other = create_merchant(fake_client)
+    _add(headers, entry_type="faq", title="Refunds?", content="Within 7 days")
+    _add(headers, title="Hours")
+    provider = _use(
+        monkeypatch,
+        ScriptedProvider([("get_business_knowledge", {"entry_type": "faq"}), ("get_business_knowledge", {"merchant_id": other["id"]})]),
+    )
+    _ask("faq please", headers)
+    filtered, refused = provider.tool_outputs()
+    assert [e["title"] for e in filtered["entries"]] == ["Refunds?"]
+    assert refused["error"] == "invalid_arguments"
+
+
+def test_super_admin_scope_cannot_use_the_knowledge_tool(fake_client, monkeypatch):
+    admin_id = uuid.uuid4()
+    make_super_admin(fake_client, admin_id)
+    provider = _use(monkeypatch, ScriptedProvider([("get_business_knowledge", {})]))
+    _ask("what are the hours", auth_headers(admin_id), path="/v1/admin/ai/chat")
+    assert provider.tool_outputs()[0]["error"] == "tool_not_permitted"
+
+
+def test_read_only_client_can_read_but_never_write_knowledge(fake_client):
+    db = ReadOnlyClient(fake_client)
+    db.table("ai_knowledge_entries").select("id")
+    with pytest.raises(ReadOnlyViolation):
+        db.table("ai_knowledge_entries").insert({"title": "x"})
+    with pytest.raises(ReadOnlyViolation):
+        db.table("ai_knowledge_entries").delete()

@@ -1,4 +1,5 @@
-"""InfinityPay AI and platform health endpoints. All read-only.
+"""InfinityPay AI and platform health endpoints. Read-only, except the
+Infinity AI Knowledge editor described below.
 
 Merchant (portal session, MERCHANT_ADMIN / MERCHANT_STAFF, the roles that
 can already see transactions):
@@ -7,6 +8,15 @@ can already see transactions):
     GET  /v1/merchant/ai/briefing         (today's figures; no AI call)
     POST /v1/merchant/ai/chat
     GET  /v1/merchant/platform-status     (one word per network, no figures)
+
+Infinity AI Knowledge (facts the business gives the assistant). Listing is
+open to the same two roles; adding and deleting to MERCHANT_ADMIN only.
+These are the only writes in this module, and they never run through the
+assistant: the AI reads entries with a read-only tool and cannot change them.
+
+    GET    /v1/merchant/ai/knowledge
+    POST   /v1/merchant/ai/knowledge
+    DELETE /v1/merchant/ai/knowledge/{entry_id}
 
 Super Admin (require_super_admin: platform role AND, where enforced, MFA):
 
@@ -28,6 +38,7 @@ in InfinityPay AI. See docs/INFINITY_AI.md.
 """
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -47,18 +58,21 @@ from app.schemas.infinity_ai import (
     AiUsage,
     ChatRequest,
     ChatResponse,
+    KnowledgeEntry,
+    KnowledgeEntryCreate,
+    KnowledgeListResponse,
     MerchantPlatformStatusResponse,
     PlatformHealthResponse,
 )
 from app.services.admin_directory import best_effort_user_profile
-from app.services.ai import openai_provider
+from app.services.ai import knowledge, openai_provider
 from app.services.ai.assistant import ChatMessage, ChatOutcome, run_chat
 from app.services.ai.briefing import admin_briefing, first_name, merchant_briefing
 from app.services.ai.language import DISCLAIMERS, SOURCE_LABELS
 from app.services.ai.readonly import ReadOnlyClient
 from app.services.ai.tools import ToolContext
 from app.services.ai.usage import counts_toward_allowance, used_today
-from app.services.audit import write_audit_log_best_effort
+from app.services.audit import write_audit_log, write_audit_log_best_effort
 from app.services.platform_health import build_platform_health, merchant_safe_status
 
 logger = logging.getLogger("infinity.ai.router")
@@ -227,6 +241,86 @@ def merchant_platform_status(
     """One word per payment network, inferred from platform-wide outcomes.
     No figures, infrastructure or configuration."""
     return APIResponse(data=MerchantPlatformStatusResponse(**merchant_safe_status(ReadOnlyClient(get_supabase_admin()))))
+
+
+# --- Infinity AI Knowledge ------------------------------------------------------------
+
+
+def _entry(row: dict) -> KnowledgeEntry:
+    return KnowledgeEntry(
+        id=str(row["id"]),
+        entry_type=row["entry_type"],
+        title=row["title"],
+        content=row["content"],
+        customer_visible=bool(row.get("customer_visible")),
+        created_at=str(row.get("created_at") or ""),
+        updated_at=str(row.get("updated_at") or row.get("created_at") or ""),
+    )
+
+
+def _knowledge_audit(*, action: str, membership: MerchantMembership, entry: dict, request: Request) -> None:
+    # Id and type only: the title and content are the business's own text
+    # and can hold a phone number or a name.
+    write_audit_log(
+        get_supabase_admin(),
+        action=action,
+        resource_type="ai_knowledge_entry",
+        resource_id=uuid.UUID(str(entry["id"])),
+        actor_id=membership.user_id,
+        actor_type="user",
+        merchant_id=membership.merchant_id,
+        metadata={"entry_type": entry.get("entry_type")},
+        ip_address=client_ip(request),
+    )
+
+
+@merchant_router.get("/ai/knowledge", response_model=APIResponse[KnowledgeListResponse])
+def merchant_ai_knowledge(
+    membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_LOOKUP_ROLES))],
+):
+    rows = knowledge.list_entries(get_supabase_admin(), membership.merchant_id)
+    return APIResponse(
+        data=KnowledgeListResponse(
+            entries=[_entry(r) for r in rows],
+            limit=knowledge.MAX_ENTRIES,
+            can_edit=membership.role == UserRole.MERCHANT_ADMIN,
+        )
+    )
+
+
+@merchant_router.post("/ai/knowledge", response_model=APIResponse[KnowledgeEntry], status_code=status.HTTP_201_CREATED)
+def merchant_ai_knowledge_create(
+    body: KnowledgeEntryCreate,
+    request: Request,
+    membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(UserRole.MERCHANT_ADMIN))],
+    _ip_limit: Annotated[None, Depends(rate_limit(scope="infinity_ai_knowledge_write", limit=30, window_seconds=60))],
+):
+    try:
+        row = knowledge.create_entry(
+            get_supabase_admin(), merchant_id=membership.merchant_id, user_id=membership.user_id, body=body
+        )
+    except knowledge.KnowledgeLimitReached:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"You can keep up to {knowledge.MAX_ENTRIES} entries. Delete one to add another.",
+        ) from None
+    _knowledge_audit(action="ai.knowledge.created", membership=membership, entry=row, request=request)
+    return APIResponse(data=_entry(row))
+
+
+@merchant_router.delete("/ai/knowledge/{entry_id}", response_model=APIResponse[dict])
+def merchant_ai_knowledge_delete(
+    entry_id: uuid.UUID,
+    request: Request,
+    membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(UserRole.MERCHANT_ADMIN))],
+    _ip_limit: Annotated[None, Depends(rate_limit(scope="infinity_ai_knowledge_write", limit=30, window_seconds=60))],
+):
+    deleted = knowledge.delete_entry(get_supabase_admin(), merchant_id=membership.merchant_id, entry_id=entry_id)
+    if deleted is None:
+        # The same answer for "no such entry" and "another business's entry".
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
+    _knowledge_audit(action="ai.knowledge.deleted", membership=membership, entry=deleted, request=request)
+    return APIResponse(data={"deleted": True})
 
 
 # --- super admin --------------------------------------------------------------

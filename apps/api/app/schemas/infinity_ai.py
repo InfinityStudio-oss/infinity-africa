@@ -98,3 +98,38 @@ class PlatformHealthResponse(BaseModel):
     reconciliation: dict[str, Any]
     providers: dict[str, Any]
     route_controls: dict[str, Any]
+
+
+# --- Infinity AI Knowledge -------------------------------------------------------
+
+KnowledgeType = Literal["operating_hours", "support_contact", "payment_instructions", "faq", "policy", "other"]
+MAX_KNOWLEDGE_TITLE_CHARS = 120
+MAX_KNOWLEDGE_CONTENT_CHARS = 2000
+
+
+class KnowledgeEntryCreate(BaseModel):
+    """A fact the business gives InfinityPay AI. `extra="forbid"`: the
+    merchant comes from the caller's own membership, never the body."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    entry_type: KnowledgeType
+    title: str = Field(..., min_length=1, max_length=MAX_KNOWLEDGE_TITLE_CHARS)
+    content: str = Field(..., min_length=1, max_length=MAX_KNOWLEDGE_CONTENT_CHARS)
+    customer_visible: bool = True
+
+
+class KnowledgeEntry(BaseModel):
+    id: str
+    entry_type: KnowledgeType
+    title: str
+    content: str
+    customer_visible: bool
+    created_at: str
+    updated_at: str
+
+
+class KnowledgeListResponse(BaseModel):
+    entries: list[KnowledgeEntry]
+    limit: int
+    can_edit: bool

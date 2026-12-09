@@ -163,12 +163,14 @@ SOURCE_LABELS: dict[Language, dict[str, str]] = {
         "get_payment_ledger": "InfinityPay ledger",
         "get_payment_network_status": "InfinityPay payment telemetry",
         "get_platform_health": "InfinityPay platform telemetry",
+        "get_business_knowledge": "Your Infinity AI Knowledge",
     },
     "sw": {
         "find_payments": "Kumbukumbu za malipo za InfinityPay",
         "get_payment_ledger": "Leja ya InfinityPay",
         "get_payment_network_status": "Takwimu za malipo za InfinityPay",
         "get_platform_health": "Takwimu za mfumo wa InfinityPay",
+        "get_business_knowledge": "Maarifa yako ya Infinity AI",
     },
 }
 
