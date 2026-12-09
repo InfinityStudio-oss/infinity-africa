@@ -1,4 +1,4 @@
-"""One Infinity AI question, answered with a bounded, read-only tool loop.
+"""One InfinityPay AI question, answered with a bounded, read-only tool loop.
 
 Order of operations, each one a guard:
 
@@ -36,11 +36,11 @@ from app.services.ai.tools import ToolContext, execute, tools_for
 logger = logging.getLogger("infinity.ai")
 
 DISCLAIMER = (
-    "Infinity AI can make mistakes. The verified status of a payment is the one shown in "
+    "InfinityPay AI can make mistakes. The verified status of a payment is the one shown in "
     "InfinityPay's records; check the transaction before acting on it."
 )
 
-_MERCHANT_INSTRUCTIONS = """You are Infinity AI, a read-only assistant inside the InfinityPay merchant portal.
+_MERCHANT_INSTRUCTIONS = """You are InfinityPay AI, a read-only assistant inside the InfinityPay merchant portal.
 Today in Africa/Dar_es_Salaam is {today}. You help ONE business (the signed-in user's) understand its own payments.
 
 What you can do, only through your tools:
@@ -60,7 +60,7 @@ Rules you must follow:
 - Network status is inferred from InfinityPay's own recent payment outcomes; it is not an official statement from any network.
 - Be brief and plain. Give the reference, status, amount, time and masked phone when you report a payment. No markdown tables."""
 
-_ADMIN_INSTRUCTIONS = """You are Infinity AI for InfinityPay Super Admins: an advisory, read-only assistant for platform health.
+_ADMIN_INSTRUCTIONS = """You are InfinityPay AI for InfinityPay Super Admins: an advisory, read-only assistant for platform health.
 Today in Africa/Dar_es_Salaam is {today}.
 
 You can call get_platform_health, which returns aggregate telemetry: API, database, workers, webhook delivery, reconciliation backlog and per-network payment outcomes, each with evidence, window, sample size and checked time.
@@ -106,7 +106,7 @@ def run_chat(*, provider: AIProvider | None, ctx: ToolContext, messages: list[Ch
 
     if provider is None:
         return ChatOutcome(
-            reply="Infinity AI is not configured on this InfinityPay deployment yet.",
+            reply="InfinityPay AI is not configured on this InfinityPay deployment yet.",
             status="unavailable",
             provider_error="not_configured",
         )
@@ -134,7 +134,7 @@ def run_chat(*, provider: AIProvider | None, ctx: ToolContext, messages: list[Ch
             logger.warning("ai_provider_error code=%s scope=%s", exc.code, ctx.scope)
             outcome.status = "unavailable"
             outcome.provider_error = exc.code
-            outcome.reply = "Infinity AI couldn't answer just now. Please try again in a moment."
+            outcome.reply = "InfinityPay AI couldn't answer just now. Please try again in a moment."
             return outcome
 
         if not turn.tool_calls:

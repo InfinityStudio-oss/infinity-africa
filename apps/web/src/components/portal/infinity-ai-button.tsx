@@ -58,7 +58,7 @@ function NetworkStatusLine() {
   );
 }
 
-/** The merchant portal header's "Ask Infinity AI" button and its panel.
+/** The merchant portal header's "Ask InfinityPay AI" button and its panel.
  * Replaces the header's old Pay by Link shortcut; Pay by Link itself is
  * unchanged and stays in the sidebar. */
 export function InfinityAiButton() {
@@ -73,11 +73,11 @@ export function InfinityAiButton() {
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Ask Infinity AI"
+        aria-label="Ask InfinityPay AI"
         className="flex items-center gap-2 bg-primary-container text-on-primary px-3 lg:px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
         <Icon name="auto_awesome" className="text-[20px]" />
-        <span className="hidden lg:inline">Ask Infinity AI</span>
+        <span className="hidden lg:inline">Ask InfinityPay AI</span>
       </button>
       <InfinityAiPanel
         open={open}

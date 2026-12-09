@@ -1,4 +1,4 @@
-/** Shared between the merchant portal and Super Admin Infinity AI panels.
+/** Shared between the merchant portal and Super Admin InfinityPay AI panels.
  * Mirrors apps/api/app/schemas/infinity_ai.py. */
 
 export interface AiChatMessage {

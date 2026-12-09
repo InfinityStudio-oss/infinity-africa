@@ -107,7 +107,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
         </label>
         {/* Was a "New Pay by Link" shortcut. Pay by Link itself is
             unchanged and stays in the sidebar; the header slot now opens
-            the read-only Infinity AI panel. */}
+            the read-only InfinityPay AI panel. */}
         <InfinityAiButton />
         <div className="relative hidden sm:block">
           <button

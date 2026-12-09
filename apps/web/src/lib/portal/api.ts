@@ -1223,7 +1223,7 @@ export async function getOverviewReport(
   return apiRead<MerchantOverviewReport>(`/v1/merchant/overview-report?${query}`);
 }
 
-// --- Infinity AI (LIVE, read-only) ------------------------------------------
+// --- InfinityPay AI (LIVE, read-only) ------------------------------------------
 //
 // POST /v1/merchant/ai/chat. The browser sends only the conversation; which
 // business it is about comes from the signed-in session on the server, and

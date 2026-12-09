@@ -1,4 +1,4 @@
-"""Infinity AI: a read-only assistant for merchants and Super Admins.
+"""InfinityPay AI: a read-only assistant for merchants and Super Admins.
 
 See docs/INFINITY_AI.md. The security boundary lives in this package, not
 in the prompt and not in the UI:

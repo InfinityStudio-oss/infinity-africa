@@ -1,4 +1,4 @@
-"""Infinity AI: read-only, merchant-scoped, honest about payment state.
+"""InfinityPay AI: read-only, merchant-scoped, honest about payment state.
 
 The model is a scripted fake (no network); everything else is real: the
 router, auth, rate limits, tool registry, ReadOnlyClient, phone vault,
@@ -57,7 +57,7 @@ def _no_network(monkeypatch):
     provider, no SMS gateway, no AI vendor."""
 
     def _refuse(*_args, **_kwargs):
-        raise AssertionError("Infinity AI tests must not make network calls")
+        raise AssertionError("InfinityPay AI tests must not make network calls")
 
     # The real network transports. TestClient uses its own in-process
     # transport, and the adapter test below uses MockTransport, so neither

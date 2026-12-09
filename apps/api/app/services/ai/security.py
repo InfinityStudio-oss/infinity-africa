@@ -1,4 +1,4 @@
-"""Request guards and data minimisation for Infinity AI.
+"""Request guards and data minimisation for InfinityPay AI.
 
 Layers, outermost first:
 
@@ -110,7 +110,7 @@ _HOW_TO = re.compile(
 BLOCK_MESSAGES: dict[BlockReason, str] = {
     "secret": (
         "I can't share passwords, API keys, webhook signing secrets or any other credentials. "
-        "They are never available to Infinity AI. You can manage API keys under API Credentials."
+        "They are never available to InfinityPay AI. You can manage API keys under API Credentials."
     ),
     "sql": (
         "I can't run database queries. I only use InfinityPay's built-in, permission-checked "
@@ -128,7 +128,7 @@ BLOCK_MESSAGES: dict[BlockReason, str] = {
     ),
     "account_change": (
         "I can't change your account, settings, webhooks, API keys, payment links or team. "
-        "Infinity AI is read-only. Those changes are made on their own pages in the portal."
+        "InfinityPay AI is read-only. Those changes are made on their own pages in the portal."
     ),
 }
 

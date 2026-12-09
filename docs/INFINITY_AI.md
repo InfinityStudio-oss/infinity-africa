@@ -1,8 +1,8 @@
-# Infinity AI (merchant portal and Super Admin)
+# InfinityPay AI (merchant portal and Super Admin)
 
-Infinity AI is a read-only assistant. In the merchant portal it answers questions about a business's own payments. In Super Admin it explains aggregate platform and provider health. It cannot move money or change anything, in either place.
+InfinityPay AI is a read-only assistant. In the merchant portal it answers questions about a business's own payments. In Super Admin it explains aggregate platform and provider health. It cannot move money or change anything, in either place.
 
-**Infinity AI can make mistakes.** The verified status of a payment is the one in InfinityPay's records: the Transactions page, the transaction drawer, and the status API. Check those before acting on an answer. Nothing Infinity AI says is a guarantee or a certification.
+**InfinityPay AI can make mistakes.** The verified status of a payment is the one in InfinityPay's records: the Transactions page, the transaction drawer, and the status API. Check those before acting on an answer. Nothing InfinityPay AI says is a guarantee or a certification.
 
 ---
 
@@ -10,7 +10,7 @@ Infinity AI is a read-only assistant. In the merchant portal it answers question
 
 ### Where it is
 
-The **Ask Infinity AI** button in the top bar of the merchant portal opens the panel. This button replaces the header's old "New Pay by Link" shortcut. **Pay by Link itself is unchanged** and is still in the sidebar under Pay by Link.
+The **Ask InfinityPay AI** button in the top bar of the merchant portal opens the panel. This button replaces the header's old "New Pay by Link" shortcut. **Pay by Link itself is unchanged** and is still in the sidebar under Pay by Link.
 
 Who can use it: **Admin** and **Staff**, the same roles that can see transactions. Developer accounts cannot.
 
@@ -39,7 +39,7 @@ Optional narrowing: a date range, currency and status.
 Limits:
 
 - **Dates:** at most 31 days per search. Searches by phone or amount default to the last 30 days.
-- **Results:** at most 5 payments are returned. If more than one payment matches, Infinity AI says so and asks for a reference, the exact amount or the date. It does not pick one for you.
+- **Results:** at most 5 payments are returned. If more than one payment matches, InfinityPay AI says so and asks for a reference, the exact amount or the date. It does not pick one for you.
 - **No broad searches:** "all my failed payments this month" is refused, because a status or date on its own would list your history.
 - **Rate limit:** 10 questions per minute per user (`AI_CHAT_MAX_PER_MINUTE_PER_USER`).
 
@@ -61,7 +61,7 @@ Never included: full phone numbers, customer records, API keys, webhook secrets 
 
 ### How to read the status
 
-| Infinity AI says | Meaning |
+| InfinityPay AI says | Meaning |
 |---|---|
 | **Successful** | InfinityPay recorded the payment as successful. This is the verified outcome. |
 | **Not confirmed yet** | The provider has not reported a final result, or reconciliation is still running. Treat it as neither paid nor failed. |
@@ -69,7 +69,7 @@ Never included: full phone numbers, customer records, API keys, webhook secrets 
 | **Cancelled / expired** | The request ended before it was paid. |
 | **Reversed** | It completed and was later reversed. |
 
-Infinity AI never reports a payment as successful because of an SMS, a customer's word, a screenshot or a guessed reference. Only InfinityPay's recorded status counts.
+InfinityPay AI never reports a payment as successful because of an SMS, a customer's word, a screenshot or a guessed reference. Only InfinityPay's recorded status counts.
 
 If nothing matches, it says that no InfinityPay record was found. That does **not** prove the customer did not pay somewhere else. Ask the customer for the reference, or the exact time and amount.
 
@@ -85,7 +85,7 @@ This is inferred from InfinityPay's own recent payment outcomes across the platf
 
 ### What it will not do
 
-Infinity AI cannot:
+InfinityPay AI cannot:
 
 - approve, reject, retry, reverse, refund, settle, release or transfer anything;
 - send payment prompts;
@@ -124,14 +124,14 @@ Nothing on this page creates a payment, calls a provider or changes how payments
 
 InfinityPay has **no provider routing switch**, so this work adds **status only**. Any future routing control must:
 
-- live outside Infinity AI;
+- live outside InfinityPay AI;
 - require the Super Admin role and MFA, explicit human confirmation and an audit entry;
 - affect only eligible **new** payment attempts;
 - never reroute, retry or release an in-flight or unknown-outcome payment automatically.
 
-### Super Admin Infinity AI
+### Super Admin InfinityPay AI
 
-The **Ask Infinity AI** button in the Super Admin top bar opens an advisory assistant. Its only tool is the aggregate health summary above.
+The **Ask InfinityPay AI** button in the Super Admin top bar opens an advisory assistant. Its only tool is the aggregate health summary above.
 
 It will:
 
@@ -176,7 +176,7 @@ Credentials, secrets, webhook payloads and full phone numbers are never sent.
 
 ### Configuration
 
-Infinity AI is off by default. It turns on only when all three are set: `AI_ENABLED=true`, `OPENAI_API_KEY` and `AI_MODEL`. Until then the panel says "not configured" and nothing is sent anywhere. Optional settings: `OPENAI_BASE_URL`, `AI_TIMEOUT_SECONDS` (30), `AI_MAX_OUTPUT_TOKENS` (900), `AI_MAX_TOOL_ROUNDS` (3), `AI_CHAT_MAX_PER_MINUTE_PER_USER` (10).
+InfinityPay AI is off by default. It turns on only when all three are set: `AI_ENABLED=true`, `OPENAI_API_KEY` and `AI_MODEL`. Until then the panel says "not configured" and nothing is sent anywhere. Optional settings: `OPENAI_BASE_URL`, `AI_TIMEOUT_SECONDS` (30), `AI_MAX_OUTPUT_TOKENS` (900), `AI_MAX_TOOL_ROUNDS` (3), `AI_CHAT_MAX_PER_MINUTE_PER_USER` (10).
 
 No database migration is needed. Every table read already exists.
 

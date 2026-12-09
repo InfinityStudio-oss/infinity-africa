@@ -11,7 +11,7 @@ import {
 } from "@/lib/ai/types";
 
 /**
- * The Infinity AI side panel, shared by the merchant portal and Super Admin.
+ * The InfinityPay AI side panel, shared by the merchant portal and Super Admin.
  *
  * It is a view onto a read-only API. Every limit that matters (which
  * business, which tools, no money movement, masked phone numbers) is
@@ -30,7 +30,7 @@ export function InfinityAiPanel({
   open,
   onClose,
   ask,
-  title = "Ask Infinity AI",
+  title = "Ask InfinityPay AI",
   intro,
   suggestions,
   returnFocusRef,
@@ -113,7 +113,7 @@ export function InfinityAiPanel({
       setSources((current) => ({ ...current, [next.length]: reply.sources }));
       setMessages([...next, { role: "assistant", content: reply.reply }]);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "Infinity AI couldn't answer just now.");
+      setError(err instanceof Error && err.message ? err.message : "InfinityPay AI couldn't answer just now.");
     } finally {
       setPending(false);
       inputRef.current?.focus();
@@ -143,7 +143,7 @@ export function InfinityAiPanel({
             type="button"
             onClick={onClose}
             className="rounded-full p-1.5 text-on-surface-variant hover:bg-surface-container-high"
-            aria-label="Close Infinity AI"
+            aria-label="Close InfinityPay AI"
           >
             <Icon name="close" />
           </button>
@@ -179,7 +179,7 @@ export function InfinityAiPanel({
                   : "mr-4 rounded-lg border border-surface-container-highest bg-surface-container-low px-3 py-2 text-sm text-on-surface"
               }
             >
-              <span className="sr-only">{message.role === "user" ? "You asked: " : "Infinity AI: "}</span>
+              <span className="sr-only">{message.role === "user" ? "You asked: " : "InfinityPay AI: "}</span>
               <p className="whitespace-pre-wrap break-words">{message.content}</p>
               {message.role === "assistant" && (sources[index]?.length ?? 0) > 0 && (
                 <p className="mt-1.5 text-[11px] text-on-surface-variant">From: {sources[index].join(", ")}</p>
@@ -232,7 +232,7 @@ export function InfinityAiPanel({
             </button>
           </div>
           <p className="mt-2 text-[11px] leading-4 text-on-surface-variant">
-            Infinity AI can make mistakes. The verified status of a payment is the one in InfinityPay&apos;s records;
+            InfinityPay AI can make mistakes. The verified status of a payment is the one in InfinityPay&apos;s records;
             check the transaction before acting on it.
           </p>
         </form>

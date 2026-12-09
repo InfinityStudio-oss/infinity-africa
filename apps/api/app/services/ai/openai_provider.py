@@ -143,7 +143,7 @@ class OpenAIProvider(AIProvider):
 
 
 def get_ai_provider() -> AIProvider | None:
-    """The configured provider, or None when Infinity AI is off. Tests
+    """The configured provider, or None when InfinityPay AI is off. Tests
     replace this with a fake; nothing here is cached, so a settings change
     takes effect on the next request."""
     from app.config import get_settings

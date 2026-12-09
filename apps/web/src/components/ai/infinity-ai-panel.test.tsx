@@ -13,7 +13,7 @@ function renderPanel(ask = vi.fn<(m: AiChatMessage[]) => Promise<AiChatReply>>()
   render(
     <InfinityAiPanel open onClose={onClose} ask={ask} intro="Ask about your payments." suggestions={["Was it paid?"]} />,
   );
-  return { ask, onClose, dialog: screen.getByRole("dialog", { name: /Ask Infinity AI/i }) };
+  return { ask, onClose, dialog: screen.getByRole("dialog", { name: /Ask InfinityPay AI/i }) };
 }
 
 function type(dialog: HTMLElement, text: string) {
@@ -62,7 +62,7 @@ describe("InfinityAiPanel", () => {
 
   it("closes on Escape and keeps Tab inside the dialog", () => {
     const { onClose, dialog } = renderPanel();
-    const close = within(dialog).getByRole("button", { name: "Close Infinity AI" });
+    const close = within(dialog).getByRole("button", { name: "Close InfinityPay AI" });
     close.focus();
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
     expect(dialog.contains(document.activeElement)).toBe(true);

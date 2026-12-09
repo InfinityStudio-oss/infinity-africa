@@ -971,7 +971,7 @@ export async function saveWebhookEndpointReviewAction(
   return { error: null, ok: true };
 }
 
-/** Super Admin Infinity AI. Advisory and read-only: the API re-checks the
+/** Super Admin InfinityPay AI. Advisory and read-only: the API re-checks the
  * Super Admin role and MFA, audits the question without its text, and the
  * assistant's only tool is the aggregate health summary. */
 export async function askAdminInfinityAiAction(messages: AiChatMessage[]): Promise<AiChatReply> {
@@ -981,6 +981,6 @@ export async function askAdminInfinityAiAction(messages: AiChatMessage[]): Promi
   try {
     return await askAdminInfinityAi(trimmed);
   } catch (err) {
-    throw new Error(err instanceof Error && err.message ? err.message : "Infinity AI couldn't answer just now.");
+    throw new Error(err instanceof Error && err.message ? err.message : "InfinityPay AI couldn't answer just now.");
   }
 }

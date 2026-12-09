@@ -900,7 +900,7 @@ class Settings(BaseSettings):
     # to stop the API from booting.
     merchant_community_whatsapp_url: str = ""
 
-    # --- Infinity AI (docs/INFINITY_AI.md) ---------------------------------
+    # --- InfinityPay AI (docs/INFINITY_AI.md) ---------------------------------
     # The read-only assistant in the merchant portal and Super Admin. Off
     # unless AI_ENABLED=true AND OPENAI_API_KEY and AI_MODEL are both set;
     # with any one missing the panel says "not configured" and no request

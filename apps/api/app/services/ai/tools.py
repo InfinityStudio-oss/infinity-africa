@@ -1,4 +1,4 @@
-"""The only things Infinity AI can do. All of them read; none of them write.
+"""The only things InfinityPay AI can do. All of them read; none of them write.
 
 Every call goes through `execute`, which:
 

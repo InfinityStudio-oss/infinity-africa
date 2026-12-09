@@ -100,12 +100,12 @@ describe("AdminTopbar", () => {
     });
   });
 
-  it("opens the advisory Infinity AI panel from the header", async () => {
+  it("opens the advisory InfinityPay AI panel from the header", async () => {
     const { AdminTopbar } = await import("./topbar");
     render(<AdminTopbar onOpenSidebar={() => {}} />);
-    const trigger = screen.getByRole("button", { name: "Ask Infinity AI" });
+    const trigger = screen.getByRole("button", { name: "Ask InfinityPay AI" });
     fireEvent.click(trigger);
-    const dialog = screen.getByRole("dialog", { name: /Ask Infinity AI/i });
+    const dialog = screen.getByRole("dialog", { name: /Ask InfinityPay AI/i });
     expect(within(dialog).getByText(/Nothing here changes routing, payments or merchants/)).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(trigger).toHaveFocus();

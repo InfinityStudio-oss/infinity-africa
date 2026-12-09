@@ -1,4 +1,4 @@
-"""A database client that can only read, for Infinity AI tools.
+"""A database client that can only read, for InfinityPay AI tools.
 
 The API's Supabase client uses the service role, which bypasses RLS and can
 write anything. Tools must not hold that. They get `ReadOnlyClient`, which
@@ -17,7 +17,7 @@ from typing import Any
 
 from supabase import Client
 
-# Everything Infinity AI tools may read. Deliberately excludes merchants
+# Everything InfinityPay AI tools may read. Deliberately excludes merchants
 # (webhook URLs and secrets), api_keys, merchant_users, platform_admins,
 # webhook_events payloads beyond status columns, and audit_logs.
 READABLE_TABLES: frozenset[str] = frozenset(
@@ -47,7 +47,7 @@ class _ReadOnlyTable:
         return self._table.select(*args, **kwargs)
 
     def __getattr__(self, attr: str) -> Any:
-        raise ReadOnlyViolation(f"Infinity AI tools may only select from {self._name}; {attr} is not allowed")
+        raise ReadOnlyViolation(f"InfinityPay AI tools may only select from {self._name}; {attr} is not allowed")
 
 
 class ReadOnlyClient:
@@ -58,11 +58,11 @@ class ReadOnlyClient:
 
     def table(self, name: str) -> _ReadOnlyTable:
         if name not in READABLE_TABLES:
-            raise ReadOnlyViolation(f"Infinity AI tools may not read {name}")
+            raise ReadOnlyViolation(f"InfinityPay AI tools may not read {name}")
         return _ReadOnlyTable(name, self._client.table(name))
 
     # supabase-py spells it both ways.
     from_ = table
 
     def __getattr__(self, attr: str) -> Any:
-        raise ReadOnlyViolation(f"Infinity AI tools may not use client.{attr}")
+        raise ReadOnlyViolation(f"InfinityPay AI tools may not use client.{attr}")

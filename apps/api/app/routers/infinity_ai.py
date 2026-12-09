@@ -1,4 +1,4 @@
-"""Infinity AI and platform health endpoints. All read-only.
+"""InfinityPay AI and platform health endpoints. All read-only.
 
 Merchant (portal session, MERCHANT_ADMIN / MERCHANT_STAFF, the roles that
 can already see transactions):
@@ -22,7 +22,7 @@ tools ran. Nothing here logs a question, an answer, a phone number or a
 tool result.
 
 There is no provider routing control, retry or release here, or anywhere
-in Infinity AI. See docs/INFINITY_AI.md.
+in InfinityPay AI. See docs/INFINITY_AI.md.
 """
 
 import logging

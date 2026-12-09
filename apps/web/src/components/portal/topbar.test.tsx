@@ -61,24 +61,24 @@ describe("Topbar", () => {
     expect(screen.queryByLabelText("Notifications")).not.toBeInTheDocument();
   });
 
-  it("replaces the header's Pay by Link shortcut with Ask Infinity AI", async () => {
+  it("replaces the header's Pay by Link shortcut with Ask InfinityPay AI", async () => {
     const { Topbar } = await import("./topbar");
     render(<Topbar onOpenSidebar={() => {}} />);
 
     expect(screen.queryByRole("link", { name: /Pay by Link/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Quick Pay by Link|New Pay by Link/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ask Infinity AI" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByRole("button", { name: "Ask InfinityPay AI" })).toHaveAttribute("aria-haspopup", "dialog");
   });
 
-  it("opens the Infinity AI panel from the header and returns focus when it closes", async () => {
+  it("opens the InfinityPay AI panel from the header and returns focus when it closes", async () => {
     const { Topbar } = await import("./topbar");
     render(<Topbar onOpenSidebar={() => {}} />);
 
-    const trigger = screen.getByRole("button", { name: "Ask Infinity AI" });
+    const trigger = screen.getByRole("button", { name: "Ask InfinityPay AI" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(trigger);
 
-    const dialog = screen.getByRole("dialog", { name: /Ask Infinity AI/i });
+    const dialog = screen.getByRole("dialog", { name: /Ask InfinityPay AI/i });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(within(dialog).getByLabelText("Your question")).toHaveFocus();
     expect(within(dialog).getByText(/can make mistakes/i)).toBeInTheDocument();

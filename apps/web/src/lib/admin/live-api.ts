@@ -1319,7 +1319,7 @@ export async function updateAdminWebhookEndpointReview(
   await apiWrite(`/v1/admin/webhook-endpoints/${encodeURIComponent(merchantId)}/review`, "PUT", input);
 }
 
-// --- Platform health & Infinity AI (read-only) ----------------------------
+// --- Platform health & InfinityPay AI (read-only) ----------------------------
 
 export async function getAdminPlatformHealth(): Promise<AdminPlatformHealth | null> {
   return apiGet<AdminPlatformHealth>("/v1/admin/platform-health");

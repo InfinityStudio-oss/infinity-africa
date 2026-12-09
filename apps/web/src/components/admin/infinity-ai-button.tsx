@@ -13,7 +13,7 @@ const SUGGESTIONS = [
   "How many payments are waiting on reconciliation, and how confident are you?",
 ];
 
-/** Super Admin header entry point for Infinity AI. Advisory only: it reads
+/** Super Admin header entry point for InfinityPay AI. Advisory only: it reads
  * aggregate health and cannot change routing, payments, merchants or
  * configuration. Those stay on their own pages, behind MFA and audit. */
 export function AdminInfinityAiButton() {
@@ -28,11 +28,11 @@ export function AdminInfinityAiButton() {
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Ask Infinity AI"
+        aria-label="Ask InfinityPay AI"
         className="flex items-center gap-2 rounded-lg bg-primary-container px-3 py-2 text-sm font-medium text-on-primary transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
         <Icon name="auto_awesome" className="text-[20px]" />
-        <span className="hidden xl:inline">Ask Infinity AI</span>
+        <span className="hidden xl:inline">Ask InfinityPay AI</span>
       </button>
       <InfinityAiPanel
         open={open}

@@ -1,4 +1,4 @@
-"""Provider-neutral contract for Infinity AI.
+"""Provider-neutral contract for InfinityPay AI.
 
 Nothing outside openai_provider.py knows which vendor is in use. The
 assistant speaks only in these types: tool specs in, text and tool calls
