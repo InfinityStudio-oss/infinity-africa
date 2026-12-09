@@ -9,8 +9,12 @@ class WebhookEventResponse(BaseModel):
     id: uuid.UUID
     merchant_id: uuid.UUID
     event_name: str
-    payload: dict[str, Any]
-    target_url: str
+    # Always present for a member of the business. None for a Super Admin
+    # who is not a member: they get target_endpoint_display instead, and
+    # no payload (app/routers/webhooks.py _event_for).
+    payload: dict[str, Any] | None = None
+    target_url: str | None = None
+    target_endpoint_display: str | None = None
     status: str
     attempts: int
     last_attempted_at: datetime | None = None

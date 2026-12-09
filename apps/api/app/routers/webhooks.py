@@ -9,12 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
-from app.auth import require_role
+from app.auth import get_merchant_membership, require_role
 from app.config import get_settings
 from app.core.errors import NotFoundError, ValidationAPIError
 from app.core.pagination import PaginationParams, build_page_meta, pagination_params
 from app.core.rate_limit import RateLimitExceededError, enforce_rate_limit, rate_limit
 from app.core.time import utc_now_iso
+from app.core.webhook_url_display import sanitize_webhook_url
 from app.services.collection_expiry import (
     COLLECTION_EXPIRED_REASON,
 )
@@ -98,15 +99,19 @@ _DASHBOARD_ROLES = (UserRole.MERCHANT_ADMIN, UserRole.MERCHANT_STAFF)
 @router.get("", response_model=APIResponse[list[WebhookEventResponse]])
 def list_webhook_events(
     merchant_id: uuid.UUID,
-    _actor: Annotated[AuthenticatedUser, Depends(require_role(*_DASHBOARD_ROLES))],
+    actor: Annotated[AuthenticatedUser, Depends(require_role(*_DASHBOARD_ROLES))],
     pagination: Annotated[PaginationParams, Depends(pagination_params)],
 ):
     """The "Webhook Logs" merchants/admins see — delivery status per event.
     This only records events; a background worker (not built yet) is what
-    would actually deliver them and update these rows."""
+    would actually deliver them and update these rows.
+
+    A Super Admin who is not a member of the business gets delivery status
+    only: the endpoint redacted, and no payload (see _event_for)."""
     client = get_supabase_admin()
     rows, total = list_for_merchant(client, "webhook_events", merchant_id=merchant_id, pagination=pagination)
-    data = [WebhookEventResponse(**row) for row in rows]
+    is_member = get_merchant_membership(merchant_id, actor) is not None
+    data = [_event_for(row, is_member=is_member) for row in rows]
     return APIResponse(data=data, meta=build_page_meta(pagination, total))
 
 
@@ -114,13 +119,33 @@ def list_webhook_events(
 def get_webhook_event(
     merchant_id: uuid.UUID,
     webhook_event_id: uuid.UUID,
-    _actor: Annotated[AuthenticatedUser, Depends(require_role(*_DASHBOARD_ROLES))],
+    actor: Annotated[AuthenticatedUser, Depends(require_role(*_DASHBOARD_ROLES))],
 ):
     client = get_supabase_admin()
     row = get_for_merchant(client, "webhook_events", merchant_id=merchant_id, row_id=webhook_event_id)
     if not row:
         raise NotFoundError("Webhook event not found")
-    return APIResponse(data=WebhookEventResponse(**row))
+    is_member = get_merchant_membership(merchant_id, actor) is not None
+    return APIResponse(data=_event_for(row, is_member=is_member))
+
+
+def _event_for(row: dict, *, is_member: bool) -> WebhookEventResponse:
+    """Members of the business see their own deliveries in full. Anyone
+    else require_role lets in (a Super Admin) gets the delivery status but
+    never the stored target URL (it can carry credentials or tokens) nor
+    the payload (payment details): the URL becomes the same redacted
+    display the Webhook Endpoint Review page uses."""
+    if is_member:
+        return WebhookEventResponse(**row)
+    sanitized = sanitize_webhook_url(row.get("target_url"))
+    return WebhookEventResponse(
+        **{
+            **row,
+            "target_url": None,
+            "payload": None,
+            "target_endpoint_display": sanitized.display if sanitized else None,
+        }
+    )
 
 
 @callback_router.get("/selcom", response_model=APIResponse[dict])

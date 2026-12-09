@@ -92,6 +92,11 @@ Super Admin reads return the same redacted form as this page:
 - `GET /v1/merchants`, `POST /v1/merchants` and, for a Super Admin who is
   not a member of that business, `GET /v1/merchants/{id}` return
   `webhook_url: null` and `webhook_endpoint_display` instead.
+- `GET /v1/merchants/{id}/webhooks` and `/{event_id}` (the delivery log),
+  for a Super Admin who is not a member of that business, return delivery
+  status only: `target_url: null`, `payload: null`, and
+  `target_endpoint_display` instead. Payloads carry payment details and
+  are not shown to Super Admins.
 
 A merchant's own team still sees their full URL in the merchant portal,
 so they can check what they configured.
