@@ -1217,3 +1217,55 @@ def test_ten_listed_payments_fit_the_tool_output_cap(fake_client, monkeypatch):
     assert "partial" not in result and result["shown"] == 10
     assert result["status_meanings"] == {"failed": STATUS_MEANINGS["sw"]["failed"]}
     assert all(p["status_label"] == "Imeshindikana" for p in result["payments"])
+
+
+# --- times in East Africa Time --------------------------------------------------------
+
+
+def test_tool_timestamps_reach_the_model_in_eat_not_utc(fake_client, monkeypatch):
+    merchant_id, headers = _member(fake_client)
+    created = "2026-12-09T13:24:11+00:00"
+    row = _collection(fake_client, merchant_id, created_at=created, updated_at=created)
+    provider = _use(monkeypatch, ScriptedProvider([("find_payments", {"reference": row["merchant_reference"]})]))
+    _ask("When was this payment made?", headers)
+    [match] = provider.tool_outputs()[0]["matches"]
+    assert match["started_at"] == "2026-12-09 16:24:11 EAT"
+    assert match["last_updated_at"] == "2026-12-09 16:24:11 EAT"
+    assert "13:24:11" not in json.dumps(provider.sent)
+    assert "East Africa Time" in provider.sent[0]["instructions"]
+    assert "Never convert a time to UTC" in provider.sent[0]["instructions"]
+
+
+def test_admin_health_times_are_in_eat(fake_client, monkeypatch):
+    admin_id = uuid.uuid4()
+    make_super_admin(fake_client, admin_id)
+    provider = _use(monkeypatch, ScriptedProvider([("get_platform_health", {})]))
+    _ask("How healthy is the platform?", auth_headers(admin_id), path="/v1/admin/ai/chat")
+    health = provider.tool_outputs()[0]
+    assert health["generated_at"].endswith(" EAT")
+    assert health["database"]["checked_at"].endswith(" EAT")
+    assert "+00:00" not in json.dumps(health)
+    assert "East Africa Time" in provider.sent[0]["instructions"]
+
+
+def test_eat_conversion_leaves_dates_references_and_numbers_alone():
+    from app.services.ai.tools import in_eat
+
+    data = {
+        "at": "2026-12-09T22:30:00Z",
+        "naive": "2026-12-09T22:30:00",
+        "date": "2026-12-09",
+        "reference": "TXN-2026-12-09-AB12",
+        "amount": "15000.00",
+        "count": 3,
+        "nested": [{"checked_at": "2026-12-09T00:00:00.123456+00:00"}],
+    }
+    assert in_eat(data) == {
+        "at": "2026-12-10 01:30:00 EAT",
+        "naive": "2026-12-10 01:30:00 EAT",
+        "date": "2026-12-09",
+        "reference": "TXN-2026-12-09-AB12",
+        "amount": "15000.00",
+        "count": 3,
+        "nested": [{"checked_at": "2026-12-09 03:00:00 EAT"}],
+    }
