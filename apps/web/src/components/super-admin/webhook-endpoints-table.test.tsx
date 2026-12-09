@@ -117,6 +117,18 @@ describe("WebhookEndpointsTable", () => {
     );
   });
 
+  it("draws the search box on the same light panel as the filters beside it", async () => {
+    // The form sits on the dark admin gradient. A transparent input there
+    // left typed text at 1.2:1 against the background.
+    const { WebhookEndpointsTable } = await import("./webhook-endpoints-table");
+    render(<WebhookEndpointsTable {...base} rows={[row()]} />);
+
+    const search = screen.getByLabelText("Search businesses");
+    expect(search.className).toContain("bg-surface-container-low");
+    expect(search.className).not.toContain("bg-transparent");
+    expect(search.className).toContain("placeholder:text-on-surface-variant");
+  });
+
   it("opens the review form with the four states and a private note field", async () => {
     const { WebhookEndpointsTable } = await import("./webhook-endpoints-table");
     render(<WebhookEndpointsTable {...base} rows={[row({ review_note: "Checked BRELA" })]} />);

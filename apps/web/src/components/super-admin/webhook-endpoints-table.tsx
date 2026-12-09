@@ -317,7 +317,12 @@ export function WebhookEndpointsTable({
           onChange={(event) => setTerm(event.target.value)}
           placeholder="Search by business name or Merchant ID"
           aria-label="Search businesses"
-          className="flex-1 min-w-0 sm:min-w-[16rem] rounded-lg border border-outline-variant bg-transparent px-3 py-2 text-sm text-on-surface placeholder-outline focus:outline-none focus:border-primary-container"
+          // Same light panel as the two selects beside it. This form sits
+          // straight on the admin gradient, where `bg-transparent` left the
+          // typed text (panel ink) at 1.2:1 - unreadable. On the panel:
+          // text 11.1:1, placeholder (on-surface-variant) 5.0:1. `outline`
+          // would only reach 3.2:1 there, so the placeholder changes too.
+          className="flex-1 min-w-0 sm:min-w-[16rem] rounded-lg border border-surface-container-highest bg-surface-container-low px-3 py-2 text-sm text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary-container focus-visible:ring-2 focus-visible:ring-primary-container/40"
         />
         <select
           aria-label="Review state"
