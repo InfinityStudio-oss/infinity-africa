@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -683,7 +684,36 @@ def execute(name: str, raw_arguments: str, ctx: ToolContext) -> ToolResult:
         # No arguments in the log: they can name a reference or an amount.
         logger.warning("ai_tool_failed tool=%s", name, exc_info=False)
         return _error("tool_failed")
-    return ToolResult(ok="error" not in data, output=sanitize_tool_output(data), error=data.get("error"))
+    return ToolResult(ok="error" not in data, output=sanitize_tool_output(in_eat(data)), error=data.get("error"))
+
+
+EAT = timezone(timedelta(hours=3), "EAT")
+_ISO_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$")
+
+
+def in_eat(value: Any) -> Any:
+    """Every timestamp in a tool result, in East Africa Time.
+
+    The database stores UTC, and the model repeated it as UTC, which is
+    not what a merchant or admin in Tanzania reads a clock in. Converting
+    here, once, covers every tool, so no tool can forget. Dates without a
+    time ("2026-12-09") are already Dar es Salaam days and are left alone.
+    A timestamp without an offset is taken as UTC, as the database writes
+    it."""
+    if isinstance(value, dict):
+        return {k: in_eat(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [in_eat(v) for v in value]
+    if isinstance(value, datetime):
+        moment = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return moment.astimezone(EAT).strftime("%Y-%m-%d %H:%M:%S EAT")
+    if isinstance(value, str) and _ISO_DATETIME.match(value):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value
+        return in_eat(parsed)
+    return value
 
 
 _ARG_HINTS = {

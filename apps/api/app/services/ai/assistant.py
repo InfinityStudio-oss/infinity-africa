@@ -101,10 +101,17 @@ class ChatOutcome:
     provider_error: str | None = None
 
 
+_TIME_RULE = (
+    "Times: every timestamp in tool results is already in East Africa Time (EAT, Africa/Dar_es_Salaam, "
+    'UTC+3). Always give times in EAT and label them EAT, for example "9 Dec 2026, 16:24 EAT". Never '
+    "convert a time to UTC or show UTC."
+)
+
+
 def _instructions(ctx: ToolContext) -> str:
     today = (ctx.now + timedelta(hours=3)).date().isoformat()
     template = _MERCHANT_INSTRUCTIONS if ctx.scope == "merchant" else _ADMIN_INSTRUCTIONS
-    return "\n\n".join((template.format(today=today), language_rule(ctx.language)))
+    return "\n\n".join((template.format(today=today), _TIME_RULE, language_rule(ctx.language)))
 
 
 def block_message(reason: BlockReason, language: Language) -> str:
