@@ -4,6 +4,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { Icon } from "@/components/portal/icon";
+import {
+  SIDEBAR_ITEM_TEXT,
+  SIDEBAR_ITEM_TEXT_ACTIVE,
+  SIDEBAR_NAV_TEXT,
+  SIDEBAR_SECTION_HEADING,
+} from "@/components/portal/sidebar-typography";
 
 import { ADMIN_NAV_SECTIONS, type AdminNavItem } from "./nav-items";
 
@@ -34,8 +40,8 @@ function NavLink({
         aria-current={isActive ? "page" : undefined}
         className={
           isActive
-            ? "flex items-center gap-3 px-4 py-2.5 rounded-lg bg-sidebar-active-bg text-sidebar-active-text font-bold text-sm shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            : "flex items-center gap-3 px-4 py-2.5 rounded-lg text-sidebar-text/90 hover:bg-sidebar-hover hover:text-white transition-colors text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            ? `flex items-center gap-3 px-4 py-2.5 rounded-lg bg-sidebar-active-bg text-sidebar-active-text ${SIDEBAR_ITEM_TEXT_ACTIVE} shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`
+            : `flex items-center gap-3 px-4 py-2.5 rounded-lg text-sidebar-text/90 hover:bg-sidebar-hover hover:text-white transition-colors ${SIDEBAR_ITEM_TEXT} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`
         }
       >
         <Icon name={item.icon} filled={isActive} className="shrink-0" />
@@ -44,7 +50,7 @@ function NavLink({
             and an admin reading "Onboarding & Compl…" has to guess. Two
             tidy lines cost a few pixels of height; a clipped label costs
             a click to find out what it was. */}
-        <span className="leading-snug">{item.label}</span>
+        <span>{item.label}</span>
       </Link>
       {/* Children show only while their section is open, so the
           sidebar does not grow a permanent indented block for a
@@ -61,15 +67,15 @@ function NavLink({
                 aria-current={childActive ? "page" : undefined}
                 className={
                   childActive
-                    ? "flex items-center gap-2.5 px-3 py-2 rounded-lg bg-sidebar-active-bg/70 text-sidebar-active-text font-semibold text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                    : "flex items-center gap-2.5 px-3 py-2 rounded-lg text-sidebar-text/70 hover:bg-sidebar-hover hover:text-white transition-colors text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    ? `flex items-center gap-2.5 px-3 py-2 rounded-lg bg-sidebar-active-bg/70 text-sidebar-active-text ${SIDEBAR_ITEM_TEXT_ACTIVE} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`
+                    : `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sidebar-text/70 hover:bg-sidebar-hover hover:text-white transition-colors ${SIDEBAR_ITEM_TEXT} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`
                 }
               >
                 {/* text-[18px] used to sit here and never applied —
                     Google's stylesheet overrode it. admin-nav-icon-nested
                     is the rule that actually lands. */}
                 <Icon name={child.icon} filled={childActive} className="shrink-0 admin-nav-icon-nested" />
-                <span className="leading-snug">{child.label}</span>
+                <span>{child.label}</span>
               </Link>
             );
           })}
@@ -106,7 +112,7 @@ export function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => 
         {/* admin-sidebar-nav carries the icon sizing (app/globals.css) —
             it cannot be done with a utility class on the span, see the
             comment there. */}
-        <nav className="admin-sidebar-nav flex-1 min-h-0 overflow-y-auto px-4 space-y-5">
+        <nav className={`admin-sidebar-nav flex-1 min-h-0 overflow-y-auto px-4 space-y-5 ${SIDEBAR_NAV_TEXT}`}>
           {ADMIN_NAV_SECTIONS.map((section) => {
             // A heading with nothing under it is noise. Nothing filters
             // these today — the whole area sits behind requireSuperAdmin
@@ -115,7 +121,7 @@ export function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => 
             if (section.items.length === 0) return null;
             return (
               <div key={section.heading}>
-                <h2 className="px-4 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-sidebar-text-muted">
+                <h2 className={SIDEBAR_SECTION_HEADING}>
                   {section.heading}
                 </h2>
                 <div className="space-y-0.5">
