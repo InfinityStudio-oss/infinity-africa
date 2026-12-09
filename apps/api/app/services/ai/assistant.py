@@ -22,6 +22,15 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
 
+from app.services.ai.language import (
+    BLOCK_MESSAGES_SW,
+    DISCLAIMERS,
+    FIXED_REPLIES,
+    Language,
+    LanguageChoice,
+    language_rule,
+    resolve_language,
+)
 from app.services.ai.provider import AIProvider, AIProviderError
 from app.services.ai.security import (
     BLOCK_MESSAGES,
@@ -35,10 +44,7 @@ from app.services.ai.tools import ToolContext, execute, tools_for
 
 logger = logging.getLogger("infinity.ai")
 
-DISCLAIMER = (
-    "InfinityPay AI can make mistakes. The verified status of a payment is the one shown in "
-    "InfinityPay's records; check the transaction before acting on it."
-)
+DISCLAIMER = DISCLAIMERS["en"]
 
 _MERCHANT_INSTRUCTIONS = """You are InfinityPay AI, a read-only assistant inside the InfinityPay merchant portal.
 Today in Africa/Dar_es_Salaam is {today}. You help ONE business (the signed-in user's) understand its own payments.
@@ -53,6 +59,7 @@ Rules you must follow:
 - Phone numbers appear as placeholders like [phone_1]. Pass the placeholder to find_payments unchanged. Never invent one, never write digits for a phone number, and only refer to customers' numbers in their masked form from tool results.
 - Report a payment as successful ONLY when a tool result says status_category "successful". "pending_unconfirmed" means the outcome is not known yet: say so plainly and do not guess. "failed" only when the tool says failed.
 - Never say a payment succeeded because of an SMS, a customer's word, a screenshot or a guessed reference. Only InfinityPay's recorded status counts.
+- Each payment has status_label and status_meaning written for the user's language: use them as given.
 - If a tool says the match is ambiguous, list what you found briefly and ask for the reference, exact amount or date. Do not pick one.
 - If nothing matched, say no InfinityPay record was found. Do not claim the customer did not pay elsewhere.
 - If a search is too broad, ask for a reference, the customer's phone number or the exact amount.
@@ -85,6 +92,7 @@ class ChatMessage:
 class ChatOutcome:
     reply: str
     status: Literal["answered", "refused", "unavailable", "limit_reached"]
+    language: Language = "en"
     tools_used: list[str] = field(default_factory=list)
     tool_errors: list[str] = field(default_factory=list)
     blocked_reason: BlockReason | None = None
@@ -94,20 +102,38 @@ class ChatOutcome:
 def _instructions(ctx: ToolContext) -> str:
     today = (ctx.now + timedelta(hours=3)).date().isoformat()
     template = _MERCHANT_INSTRUCTIONS if ctx.scope == "merchant" else _ADMIN_INSTRUCTIONS
-    return template.format(today=today)
+    return "\n\n".join((template.format(today=today), language_rule(ctx.language)))
 
 
-def run_chat(*, provider: AIProvider | None, ctx: ToolContext, messages: list[ChatMessage], max_rounds: int) -> ChatOutcome:
+def block_message(reason: BlockReason, language: Language) -> str:
+    return BLOCK_MESSAGES_SW[reason] if language == "sw" else BLOCK_MESSAGES[reason]
+
+
+def run_chat(
+    *,
+    provider: AIProvider | None,
+    ctx: ToolContext,
+    messages: list[ChatMessage],
+    max_rounds: int,
+    language: LanguageChoice = "auto",
+) -> ChatOutcome:
     latest = next((m.content for m in reversed(messages) if m.role == "user"), "")
+    # Presentation only. The guard below and every tool check run the same
+    # way whatever the language.
+    ctx.language = resolve_language(language, [m.content for m in messages if m.role == "user"])
+    fixed = FIXED_REPLIES[ctx.language]
 
     blocked = classify_blocked_request(latest)
     if blocked is not None:
-        return ChatOutcome(reply=BLOCK_MESSAGES[blocked], status="refused", blocked_reason=blocked)
+        return ChatOutcome(
+            reply=block_message(blocked, ctx.language), status="refused", language=ctx.language, blocked_reason=blocked
+        )
 
     if provider is None:
         return ChatOutcome(
-            reply="InfinityPay AI is not configured on this InfinityPay deployment yet.",
+            reply=fixed["not_configured"],
             status="unavailable",
+            language=ctx.language,
             provider_error="not_configured",
         )
 
@@ -124,7 +150,7 @@ def run_chat(*, provider: AIProvider | None, ctx: ToolContext, messages: list[Ch
     tools = tools_for(ctx.scope)
     specs = [t.spec() for t in tools]
     instructions = _instructions(ctx)
-    outcome = ChatOutcome(reply="", status="answered")
+    outcome = ChatOutcome(reply="", status="answered", language=ctx.language)
 
     for round_number in range(max_rounds + 1):
         offer = specs if round_number < max_rounds else []
@@ -134,11 +160,11 @@ def run_chat(*, provider: AIProvider | None, ctx: ToolContext, messages: list[Ch
             logger.warning("ai_provider_error code=%s scope=%s", exc.code, ctx.scope)
             outcome.status = "unavailable"
             outcome.provider_error = exc.code
-            outcome.reply = "InfinityPay AI couldn't answer just now. Please try again in a moment."
+            outcome.reply = fixed["provider_error"]
             return outcome
 
         if not turn.tool_calls:
-            outcome.reply = scrub_reply(turn.text) or "I couldn't find an answer to that."
+            outcome.reply = scrub_reply(turn.text) or fixed["no_answer"]
             return outcome
 
         items.extend(turn.history_items)
@@ -150,8 +176,5 @@ def run_chat(*, provider: AIProvider | None, ctx: ToolContext, messages: list[Ch
             items.append(provider.tool_result_item(call, result.output))
 
     outcome.status = "limit_reached"
-    outcome.reply = (
-        "That needed more lookups than I'm allowed for one question. Please ask with a payment "
-        "reference, or the customer's phone number and the date."
-    )
+    outcome.reply = fixed["limit_reached"]
     return outcome

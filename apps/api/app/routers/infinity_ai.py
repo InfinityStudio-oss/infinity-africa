@@ -46,7 +46,8 @@ from app.schemas.infinity_ai import (
     PlatformHealthResponse,
 )
 from app.services.ai import openai_provider
-from app.services.ai.assistant import DISCLAIMER, ChatMessage, ChatOutcome, run_chat
+from app.services.ai.assistant import ChatMessage, ChatOutcome, run_chat
+from app.services.ai.language import DISCLAIMERS, SOURCE_LABELS
 from app.services.ai.readonly import ReadOnlyClient
 from app.services.ai.tools import ToolContext
 from app.services.audit import write_audit_log_best_effort
@@ -59,18 +60,11 @@ admin_router = APIRouter(prefix="/admin", tags=["infinity-ai"])
 
 _LOOKUP_ROLES = (UserRole.MERCHANT_ADMIN, UserRole.MERCHANT_STAFF)
 
-_SOURCE_LABELS = {
-    "find_payments": "InfinityPay payment records",
-    "get_payment_ledger": "InfinityPay ledger",
-    "get_payment_network_status": "InfinityPay payment telemetry",
-    "get_platform_health": "InfinityPay platform telemetry",
-}
-
-
 def _sources(outcome: ChatOutcome) -> list[str]:
     seen: list[str] = []
+    labels = SOURCE_LABELS[outcome.language]
     for name in outcome.tools_used:
-        label = _SOURCE_LABELS.get(name)
+        label = labels.get(name)
         if label and label not in seen:
             seen.append(label)
     return seen
@@ -92,6 +86,7 @@ def _audit(*, scope: str, actor_id, merchant_id, outcome: ChatOutcome, request: 
             "tool_errors": outcome.tool_errors[:10],
             "blocked_reason": outcome.blocked_reason,
             "provider_error": outcome.provider_error,
+            "language": outcome.language,
         },
         ip_address=client_ip(request),
     )
@@ -107,6 +102,22 @@ def _limit_per_user(user_id) -> None:
     )
 
 
+def _status() -> AiStatusResponse:
+    return AiStatusResponse(
+        enabled=get_settings().ai_configured, disclaimer=DISCLAIMERS["en"], disclaimer_sw=DISCLAIMERS["sw"]
+    )
+
+
+def _response(outcome: ChatOutcome) -> ChatResponse:
+    return ChatResponse(
+        reply=outcome.reply,
+        status=outcome.status,
+        language=outcome.language,
+        sources=_sources(outcome),
+        disclaimer=DISCLAIMERS[outcome.language],
+    )
+
+
 def _messages(body: ChatRequest) -> list[ChatMessage]:
     return [ChatMessage(role=m.role, content=m.content) for m in body.messages]
 
@@ -118,7 +129,7 @@ def _messages(body: ChatRequest) -> list[ChatMessage]:
 def merchant_ai_status(
     _membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_LOOKUP_ROLES))],
 ):
-    return APIResponse(data=AiStatusResponse(enabled=get_settings().ai_configured, disclaimer=DISCLAIMER))
+    return APIResponse(data=_status())
 
 
 @merchant_router.post("/ai/chat", response_model=APIResponse[ChatResponse])
@@ -140,11 +151,12 @@ def merchant_ai_chat(
         ctx=ctx,
         messages=_messages(body),
         max_rounds=get_settings().ai_max_tool_rounds,
+        language=body.language,
     )
     _audit(scope="merchant_assistant", actor_id=membership.user_id, merchant_id=membership.merchant_id, outcome=outcome, request=request)
     logger.info("ai_chat scope=merchant status=%s tools=%d", outcome.status, len(outcome.tools_used))
     return APIResponse(
-        data=ChatResponse(reply=outcome.reply, status=outcome.status, sources=_sources(outcome), disclaimer=DISCLAIMER)
+        data=_response(outcome)
     )
 
 
@@ -163,7 +175,7 @@ def merchant_platform_status(
 
 @admin_router.get("/ai/status", response_model=APIResponse[AiStatusResponse])
 def admin_ai_status(_admin: Annotated[AuthenticatedUser, Depends(require_super_admin)]):
-    return APIResponse(data=AiStatusResponse(enabled=get_settings().ai_configured, disclaimer=DISCLAIMER))
+    return APIResponse(data=_status())
 
 
 @admin_router.post("/ai/chat", response_model=APIResponse[ChatResponse])
@@ -181,11 +193,12 @@ def admin_ai_chat(
         ctx=ctx,
         messages=_messages(body),
         max_rounds=get_settings().ai_max_tool_rounds,
+        language=body.language,
     )
     _audit(scope="admin_assistant", actor_id=admin.id, merchant_id=None, outcome=outcome, request=request)
     logger.info("ai_chat scope=super_admin status=%s tools=%d", outcome.status, len(outcome.tools_used))
     return APIResponse(
-        data=ChatResponse(reply=outcome.reply, status=outcome.status, sources=_sources(outcome), disclaimer=DISCLAIMER)
+        data=_response(outcome)
     )
 
 

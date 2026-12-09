@@ -41,6 +41,13 @@ from app.core.payment_minimums import detect_network
 from app.core.phone import InvalidPhoneNumberError, normalize_tz_phone
 from app.core.time import dar_es_salaam_day_bounds_utc
 from app.schemas.enums import DESTINATION_CODE_LABELS
+from app.services.ai.language import (
+    FAILURE_REASONS_SW,
+    STATUS_LABELS,
+    STATUS_MEANINGS,
+    TOOL_NOTES,
+    Language,
+)
 from app.services.ai.provider import ToolSpec
 from app.services.ai.readonly import ReadOnlyClient
 from app.services.ai.security import PhoneVault, mask_phone, sanitize_tool_output
@@ -69,6 +76,9 @@ class ToolContext:
     merchant_id: uuid.UUID | None
     vault: PhoneVault = field(default_factory=PhoneVault)
     now: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # Reply language, set by run_chat. Changes wording only, never what a
+    # tool may read.
+    language: Language = "en"
 
 
 class ToolArgs(BaseModel):
@@ -126,18 +136,6 @@ class PaymentLedgerArgs(ToolArgs):
 
 
 # --- payment lookup -----------------------------------------------------------
-
-_STATUS_MEANING = {
-    "successful": "InfinityPay recorded this payment as successful. This is the verified outcome.",
-    "failed": "InfinityPay recorded this payment as failed. No money was collected for it.",
-    "cancelled": "This payment request was cancelled or expired before it completed. It was not paid.",
-    "reversed": "This payment completed and was later reversed. The money did not stay with the merchant.",
-    "pending_unconfirmed": (
-        "The outcome is NOT confirmed yet: the provider has not reported a final result, or reconciliation "
-        "is still running. Do not treat it as paid or as failed."
-    ),
-}
-
 
 def _status_category(status: str | None) -> str:
     if status in ("successful", "failed", "cancelled", "reversed"):
@@ -252,7 +250,7 @@ def _transaction_references(ctx: ToolContext, collection_ids: list[str]) -> dict
     return {str(r["collection_id"]): r["reference"] for r in rows if r.get("type") in (None, "collection")}
 
 
-def _summarise(row: dict, transaction_reference: str | None) -> dict[str, Any]:
+def _summarise(row: dict, transaction_reference: str | None, language: Language = "en") -> dict[str, Any]:
     """The minimum needed to answer "did it go through?"."""
     category = _status_category(row.get("status"))
     network = detect_network(row.get("customer_phone"))
@@ -262,7 +260,10 @@ def _summarise(row: dict, transaction_reference: str | None) -> dict[str, Any]:
         "merchant_reference": row.get("merchant_reference"),
         "recorded_status": row.get("status"),
         "status_category": category,
-        "status_meaning": _STATUS_MEANING[category],
+        # Written per language here, not translated by the model, so a
+        # pending or failed payment cannot be worded as paid.
+        "status_label": STATUS_LABELS[language][category],
+        "status_meaning": STATUS_MEANINGS[language][category],
         "amount": str(row.get("amount")),
         "currency": row.get("currency"),
         "method": to_external_method(row.get("method")),
@@ -274,7 +275,12 @@ def _summarise(row: dict, transaction_reference: str | None) -> dict[str, Any]:
     if category in ("failed", "cancelled", "reversed"):
         # Merchant-safe catalogue sentence only. Never the provider's text.
         failure = failure_fields_for_row(row)
-        summary["failure_reason"] = failure["failure_reason_message"]
+        summary["failure_reason_code"] = failure["failure_reason_code"]
+        summary["failure_reason"] = (
+            FAILURE_REASONS_SW.get(failure["failure_reason_code"] or "", failure["failure_reason_message"])
+            if language == "sw"
+            else failure["failure_reason_message"]
+        )
     return summary
 
 
@@ -329,19 +335,13 @@ def find_payments(ctx: ToolContext, args: FindPaymentsArgs) -> dict[str, Any]:
     refs = _transaction_references(ctx, [str(r["id"]) for r in shown])
     result: dict[str, Any] = {
         "match_count": total if not truncated else f"more than {MAX_ROWS_SCANNED}",
-        "matches": [_summarise(r, refs.get(str(r["id"]))) for r in shown],
+        "matches": [_summarise(r, refs.get(str(r["id"])), ctx.language) for r in shown],
     }
     if total == 0:
-        result["no_match_note"] = (
-            "No InfinityPay payment matched. This does not prove the customer did not pay elsewhere; "
-            "ask them for the reference or exact time and amount, or for the operator's confirmation SMS reference."
-        )
+        result["no_match_note"] = TOOL_NOTES[ctx.language]["no_match"]
     elif total > 1 or truncated:
         result["ambiguous"] = True
-        result["ambiguity_note"] = (
-            "More than one payment matched. Do not pick one. Ask the user for the reference, the exact "
-            "amount or the date to narrow it down."
-        )
+        result["ambiguity_note"] = TOOL_NOTES[ctx.language]["ambiguous"]
     return result
 
 
@@ -381,7 +381,7 @@ def payment_ledger(ctx: ToolContext, args: PaymentLedgerArgs) -> dict[str, Any]:
         return {
             **base,
             "entries": [],
-            "note": "No ledger entries exist for this payment. Payments that never succeeded usually have none.",
+            "note": TOOL_NOTES[ctx.language]["no_ledger"],
         }
     by_txn = {str(t["id"]): t for t in txns}
     entries = (

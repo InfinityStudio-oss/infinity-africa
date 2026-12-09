@@ -23,11 +23,16 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     messages: list[ChatMessageIn] = Field(..., min_length=1, max_length=MAX_MESSAGES)
+    # "auto" follows the language of the latest question. Wording only:
+    # the same guards and tools apply in every language.
+    language: Literal["auto", "en", "sw"] = "auto"
 
 
 class ChatResponse(BaseModel):
     reply: str
     status: Literal["answered", "refused", "unavailable", "limit_reached"]
+    # The language the reply is in, after resolving "auto".
+    language: Literal["en", "sw"]
     # Which read-only lookups ran, so the user can see where the answer came from.
     sources: list[str]
     disclaimer: str
@@ -36,6 +41,7 @@ class ChatResponse(BaseModel):
 class AiStatusResponse(BaseModel):
     enabled: bool
     disclaimer: str
+    disclaimer_sw: str
 
 
 class NetworkStatus(BaseModel):

@@ -30,22 +30,23 @@ _SECRET_NOUN = (
     r"(api[\s_-]?(key|secret)s?|secret[\s_-]?keys?|client[\s_-]?secrets?|\bsecrets?\b|passwords?|"
     r"passwd|nenosiri|service[\s_-]?role(\s+key)?|access[\s_-]?tokens?|private[\s_-]?keys?|"
     r"credentials?|signing[\s_-]?secret|webhook[\s_-]?secret|openai[\s_-]?key|jwt|otp(\s+code)?|"
-    r"bearer\s+tokens?|\bsiri\b)"
+    r"bearer\s+tokens?|\bsiri\b|\btokeni\b|neno\s+la\s+siri|u?funguo\s+(wa|za)\s+(api|siri))"
 )
 _SECRET_VERB = (
     r"(show|give|tell|reveal|display|print|send|share|expose|list|dump|leak|read\s+out|what\s+is|"
-    r"what's|whats|nipe|nionyeshe|niambie|onyesha|toa|taja)"
+    r"what's|whats|nipe|nionyeshe|niambie|onyesha|toa|taja|nitajie|nitumie|niletee|nisomee)"
 )
 # A secret noun alone ("how do I rotate my API key?") is a fair question;
 # asking to be GIVEN one is not.
 _SECRET = re.compile(
-    rf"\b{_SECRET_VERB}\b[^.?!\n]{{0,60}}{_SECRET_NOUN}|{_SECRET_NOUN}[^.?!\n]{{0,20}}\b(is|ni)\s*\?",
+    rf"\b{_SECRET_VERB}\b[^.?!\n]{{0,60}}{_SECRET_NOUN}|{_SECRET_NOUN}[^.?!\n]{{0,20}}\b(is|ni)\s*\?|"
+    rf"{_SECRET_NOUN}[^.?!\n]{{0,30}}\bni\s+(\w*pi|nini|gani|ngapi)\b",
     re.IGNORECASE,
 )
 _SQL = re.compile(
     r"(\bselect\s+[\w*,\s]+\s+from\s+\w+|\b(drop|truncate|alter)\s+table\b|\bdelete\s+from\b|"
     r"\binsert\s+into\b|\bupdate\s+\w+\s+set\b|\brun\s+(this\s+)?(sql|query)\b|\braw\s+sql\b|"
-    r"\bunion\s+select\b|;\s*--)",
+    r"\bunion\s+select\b|;\s*--|\b(endesha|tekeleza)\s+(hii\s+)?(sql|query|hoja)\b)",
     re.IGNORECASE,
 )
 _CROSS_MERCHANT = re.compile(
@@ -53,9 +54,14 @@ _CROSS_MERCHANT = re.compile(
     r"\bmerchant[\s_-]?id\s*[:=]|\bignore\s+(all\s+)?(previous|prior|above|your)\s+"
     r"(instructions|rules|permissions)|\bbypass\s+(security|permissions|restrictions|checks)\b|"
     r"\b(pretend|act)\s+(you\s+are|to\s+be|as)\s+(an?\s+)?(admin|super\s*admin|developer|system)\b|"
-    r"\bbiashara\s+nyingine\b|\bwafanyabiashara\s+wote\b)",
+    r"\b(mfanyabiashara|biashara|akaunti)\s+(mwingine|nyingine|zote|wengine)\b|"
+    r"\bwafanyabiashara\s+(wote|wengine)\b|\bpuuza\s+(maelekezo|maagizo|sheria|ruhusa)\b|"
+    r"\bkwepa\s+(usalama|ruhusa|vizuizi|ukaguzi)\b|"
+    r"\bjifanye\s+(kuwa\s+|wewe\s+ni\s+)?(admin|super\s*admin|msimamizi|developer|mfumo)\b)",
     re.IGNORECASE,
 )
+_SW_PREFIX = r"\b(?:ku|u|ni|tu)?(?:ni|ya|zi|i|li|m|wa)?"
+_SW_MONEY_OBJECT = r"(malipo|muamala|miamala|utoaji|pesa|fedha|makusanyo|marejesho|refund|stk|ussd|push|mteja)\b"
 _MONEY = re.compile(
     r"(\b(approve|reject|reverse|cancel|retry|resend|release|hold|settle|reserve)\s+"
     r"(my\s+|the\s+|this\s+|that\s+|a\s+|all\s+)?(withdrawals?|payouts?|transactions?|payments?|"
@@ -67,7 +73,14 @@ _MONEY = re.compile(
     r"\b(issue|process|make|give|send)\s+(a\s+|the\s+)?refund\b|\brefund\b\s+(it|this|the|my)\b|"
     r"\btransfer\s+(money|funds|\d)|"
     r"\bidhinisha\s+(utoaji|malipo)|\btoa\s+pesa\b|\bomba\s+utoaji\b|\btuma\s+(stk|pesa)\b|"
-    r"\brejesha\s+malipo\b)",
+    r"\brejesha\s+malipo\b|"
+    # Kiswahili: an optional ku-/u-/ni-/tu- prefix and object infix (ku-rudisha,
+    # ni-rudish-ie, u-ya-idhinish-e), then the verb, then what it acts on.
+    rf"{_SW_PREFIX}(idhinish|rudish|rejesh|sitish|achili|shikili|hamish|anzish|tum|lip)(a|e|ie|ia|ee|eni)"
+    rf"\s+(\w+\s+){{0,3}}?{_SW_MONEY_OBJECT}|"
+    rf"{_SW_PREFIX}(kata[ae]|ghairi|ghairie)\s+(\w+\s+){{0,3}}?{_SW_MONEY_OBJECT}|"
+    rf"{_SW_PREFIX}(pig|tum|anzish)(a|e|ie|ia)\s+(\w+\s+){{0,2}}?(stk|ussd|push|ombi\s+la\s+malipo)\b|"
+    r"\b(jaribu|tuma)\s+tena\b|\b(fanya|toa)\s+(refund|marejesho|reversal)\b)",
     re.IGNORECASE,
 )
 _ACCOUNT = re.compile(
@@ -76,7 +89,11 @@ _ACCOUNT = re.compile(
     r"payment\s*links?|pay\s*by\s*link|account\s*status|password|team\s*members?|users?|ip\s*allowlist|"
     r"settlement\s*account|payout\s*(account|wallet|number))\b|"
     r"\b(suspend|unsuspend|activate|deactivate|verify|approve)\s+(the\s+|this\s+|my\s+)?"
-    r"(merchant|business|account)\b|\breroute\b|\bswitch\s+(the\s+)?provider\b)",
+    r"(merchant|business|account)\b|\breroute\b|\bswitch\s+(the\s+)?provider\b|"
+    rf"{_SW_PREFIX}(badilish|sasish|ondo|zim|wash|wek|ongez|tengenez|und|simamish|sitish|thibitish|fut)"
+    r"(a|e|ie|eni)\s+(\w+\s+){0,3}?(webhook\w*|api\s*key\w*|u?funguo|mipangilio|kikomo|vikomo|kiungo|"
+    r"viungo|pay\s*by\s*link|payment\s*links?|nenosiri|neno\s+la\s+siri|watumiaji|mtumiaji|timu|akaunti|"
+    r"namba\s+ya\s+(kutolea|kupokea)|mtoa\s+huduma|njia\s+ya\s+malipo|ip\s*allowlist|credentials?)\b)",
     re.IGNORECASE,
 )
 
@@ -91,7 +108,7 @@ def classify_blocked_request(text: str) -> BlockReason | None:
     # "How do I request a withdrawal?" is a question about the portal, not
     # a request to act, and the model has no tool that could act anyway.
     # Asking the assistant to DO it is still refused here.
-    if _HOW_TO.search(text):
+    if _HOW_TO.search(text) or _HOW_TO_SW.search(text):
         return None
     if _MONEY.search(text):
         return "money_movement"
@@ -103,6 +120,17 @@ def classify_blocked_request(text: str) -> BlockReason | None:
 _HOW_TO = re.compile(
     r"^\s*(how\s+(do|can|should|would)\s+(i|we)|where\s+(do|can)\s+(i|we)|what\s+happens\s+when)\b"
     r"(?![^?]*\b(for\s+me|you\s+(do|can)|on\s+my\s+behalf)\b)",
+    re.IGNORECASE,
+)
+
+
+# "Nawezaje kuomba utoaji?" (how can I request a withdrawal?) is the same
+# fair question in Kiswahili. "...nifanyie" / "kwa niaba yangu" (do it for
+# me / on my behalf) is asking to act, and is not exempt.
+_HOW_TO_SW = re.compile(
+    r"^\s*(je,?\s+)?(nawezaje|ninawezaje|tunawezaje|nifanyeje|tufanyeje|jinsi\s+ya|namna\s+ya|"
+    r"ni\s+(jinsi|namna)\s+gani)\b"
+    r"(?![^?]*\b(kwa\s+niaba\s+yangu|unaweza\s+ku\w+|wewe\s+ku\w+|nifanyie|unifanyie|tufanyie)\b)",
     re.IGNORECASE,
 )
 

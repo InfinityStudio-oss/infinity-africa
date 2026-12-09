@@ -39,7 +39,7 @@ export const USED_ICON_NAMES = [
   "schedule", "science", "search", "security", "sell", "send", "send_money", "settings", "shield",
   "shield_lock", "signal_cellular_alt", "signature", "smartphone", "sms", "source",
   "space_dashboard", "speed", "store", "storefront", "support_agent", "switch", "sync_problem",
-  "tab", "task_alt", "terminal", "today", "token", "touch_app", "trending_up", "verified",
+  "tab", "task_alt", "terminal", "today", "token", "touch_app", "translate", "trending_up", "verified",
   "verified_user", "visibility", "vpn_key", "warning", "web", "webhook", "workspace_premium",
 ] as const;
 

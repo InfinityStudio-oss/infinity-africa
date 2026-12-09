@@ -3,28 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 
 import { InfinityAiPanel } from "@/components/ai/infinity-ai-panel";
+import { MERCHANT_AI_COPY, NETWORK_STATUS_STRINGS, type AiLanguage } from "@/lib/ai/i18n";
 import type { MerchantPlatformStatus } from "@/lib/ai/types";
 import { askInfinityAi, getMerchantPlatformStatus } from "@/lib/portal/api";
 
 import { Icon } from "./icon";
 
-const SUGGESTIONS = [
-  "Was the payment from 0755 123 456 today successful?",
-  "Check transaction reference TXN-…",
-  "Find my failed collection from yesterday for 15,000 TZS",
-  "Show the ledger entries for this transaction",
-];
-
-const OVERALL_LABEL: Record<MerchantPlatformStatus["overall"], string> = {
-  operating_normally: "Payment networks: operating normally",
-  some_failures: "Payment networks: some networks are seeing more failures than usual",
-  partly_unknown: "Payment networks: mostly normal, some without enough recent data",
-  unknown: "Payment networks: status unknown (not enough recent data)",
-};
-
 /** One line, general status only. No figures or infrastructure: the API
- * returns none, and this shows a word per network at most. */
-function NetworkStatusLine() {
+ * returns none, and this shows a word per network at most. Operator names
+ * are shown as they are, in either language. */
+function NetworkStatusLine({ language }: { language: AiLanguage }) {
   const [status, setStatus] = useState<MerchantPlatformStatus | null | undefined>(undefined);
 
   useEffect(() => {
@@ -38,7 +26,8 @@ function NetworkStatusLine() {
   }, []);
 
   if (status === undefined) return null;
-  const label = status ? OVERALL_LABEL[status.overall] : "Payment networks: status unavailable";
+  const t = NETWORK_STATUS_STRINGS[language];
+  const label = status ? t.overall[status.overall] : t.unavailable;
   return (
     <div className="border-b border-surface-container-highest bg-surface-container-low px-5 py-2 text-xs text-on-surface-variant">
       <p className="flex items-center gap-1.5">
@@ -49,11 +38,11 @@ function NetworkStatusLine() {
         <p className="mt-0.5 pl-6">
           {status.networks
             .filter((n) => n.status !== "operating_normally")
-            .map((n) => `${n.name}: ${n.status === "some_failures" ? "more failures than usual" : "unknown"}`)
+            .map((n) => `${n.name}: ${n.status === "some_failures" ? t.someFailures : t.unknown}`)
             .join(" · ")}
         </p>
       )}
-      <p className="mt-0.5 pl-6 text-[11px]">Inferred from InfinityPay&apos;s recent payments; not an official network statement.</p>
+      <p className="mt-0.5 pl-6 text-[11px]">{t.note}</p>
     </div>
   );
 }
@@ -84,9 +73,8 @@ export function InfinityAiButton() {
         onClose={() => setOpen(false)}
         ask={askInfinityAi}
         returnFocusRef={buttonRef}
-        intro="Ask about your own payments: whether one succeeded, why one failed, or its ledger entries. Use a reference, the customer's phone number, or the exact amount and date."
-        suggestions={SUGGESTIONS}
-        statusSlot={open ? <NetworkStatusLine /> : null}
+        copy={MERCHANT_AI_COPY}
+        statusSlot={(language) => <NetworkStatusLine language={language} />}
       />
     </>
   );

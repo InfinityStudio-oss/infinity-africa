@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { AiChatMessage, AiChatReply } from "@/lib/ai/types";
+import type { AiLanguageChoice } from "@/lib/ai/i18n";
 import { darEsSalaamDayBounds, dayInDarEsSalaam, recentDays } from "@/lib/dates";
 import { getAccessToken } from "@/lib/supabase/session";
 
@@ -1327,6 +1328,9 @@ export async function getAdminPlatformHealth(): Promise<AdminPlatformHealth | nu
 
 /** Advisory, aggregate-only questions. The API re-checks the Super Admin
  * role and MFA, and the assistant has no tool that changes anything. */
-export async function askAdminInfinityAi(messages: AiChatMessage[]): Promise<AiChatReply> {
-  return apiWrite<AiChatReply>("/v1/admin/ai/chat", "POST", { messages });
+export async function askAdminInfinityAi(
+  messages: AiChatMessage[],
+  language: AiLanguageChoice = "auto",
+): Promise<AiChatReply> {
+  return apiWrite<AiChatReply>("/v1/admin/ai/chat", "POST", { messages, language });
 }

@@ -12,6 +12,7 @@
  */
 
 import type { AiChatMessage, AiChatReply, MerchantPlatformStatus } from "@/lib/ai/types";
+import type { AiLanguageChoice } from "@/lib/ai/i18n";
 import { getAccessTokenClient } from "@/lib/supabase/client-session";
 
 import { mockSupportTickets, MOCK_MERCHANT_ID } from "./mock-data";
@@ -1231,8 +1232,8 @@ export async function getOverviewReport(
 // Phone numbers typed here are swapped for placeholders on the server before
 // anything reaches the AI provider. Nothing here is sent to analytics.
 
-export async function askInfinityAi(messages: AiChatMessage[]): Promise<AiChatReply> {
-  return apiWrite<AiChatReply>("/v1/merchant/ai/chat", "POST", { messages });
+export async function askInfinityAi(messages: AiChatMessage[], language: AiLanguageChoice = "auto"): Promise<AiChatReply> {
+  return apiWrite<AiChatReply>("/v1/merchant/ai/chat", "POST", { messages, language });
 }
 
 /** One word per payment network, inferred from recent platform-wide

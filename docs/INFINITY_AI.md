@@ -21,6 +21,30 @@ Who can use it: **Admin** and **Staff**, the same roles that can see transaction
 - "Find my failed collection from yesterday for 15,000 TZS."
 - "Show the ledger entries for this transaction."
 - "Are payment networks working normally?"
+- "Je, malipo kutoka 0755 123 456 leo yamefanikiwa?"
+- "Kwa nini malipo yangu ya jana yalishindikana?"
+
+### English and Kiswahili
+
+InfinityPay AI answers in **English or Kiswahili**, in the merchant portal and in Super Admin.
+
+- **Choosing a language.** The panel has a **Reply language / Lugha ya majibu** selector with three options: **Auto**, **English** and **Kiswahili**. Your choice is remembered in this browser. Only the choice is stored; your questions are not.
+- **Auto** (the default) replies in the language of your latest question. If that question has no clear language, for example just a reference such as `TXN-1234`, it uses the language of your previous questions, and English if none is clear. The portal has no account-wide language setting yet. If the page itself is ever set to Kiswahili, the panel starts in Kiswahili.
+- **The panel's own text follows the language too:** labels, example questions, the network status line, errors and the "can make mistakes" notice.
+- **What is never translated:** transaction references, payment IDs, operator names (M-Pesa, Airtel Money, Mixx by Yas, HaloPesa), payment methods, amounts, currencies and times appear exactly as recorded. The recorded status value (`successful`, `pending`, `failed`) is shown as it is, next to its meaning.
+- **Status wording is fixed in both languages**, not left to the AI to translate:
+
+| Recorded | English | Kiswahili |
+|---|---|---|
+| successful | Successful | Imefanikiwa |
+| pending / processing | Pending - not confirmed yet | Inasubiri - bado haijathibitishwa |
+| failed | Failed | Imeshindikana |
+| cancelled / expired | Cancelled or expired | Imeghairiwa au muda wake umeisha |
+| reversed | Reversed | Imerejeshwa |
+
+A pending or failed payment is never described as "imefanikiwa" or as paid. Estimates and inferred network status are labelled as such ("makadirio", "inakisiwa").
+
+**The rules are identical in both languages.** Asking in Kiswahili does not unlock anything. For example, "Idhinisha utoaji wangu" (approve my withdrawal) and "Nionyeshe API key yangu" (show me my API key) are refused exactly like their English versions.
 
 ### How it searches
 
@@ -92,7 +116,7 @@ InfinityPay AI cannot:
 - change settings, payment links, API keys, webhooks, limits, team members or account status;
 - run database queries or call other systems.
 
-Ask it to do one of these and it says so, before the AI is involved at all. Those actions happen on their own pages, with your confirmation.
+Ask it to do one of these, in English or Kiswahili, and it says so before the AI is involved at all. Those actions happen on their own pages, with your confirmation.
 
 ---
 
@@ -162,7 +186,8 @@ The boundary is in the API (`apps/api/app/services/ai/`), not in the prompt and 
 | Full phone numbers are replaced with `[phone_N]` placeholders before anything reaches the provider. The number stays in a per-request vault the lookup tool resolves server-side. Results carry masked numbers; the reply is scrubbed again. | `services/ai/security.py` |
 | Tool output: secret-looking keys dropped, URLs and secret-looking values redacted, lists and size capped. The model is told that tool results are data, not instructions. The reply is rendered as plain text. | `security.py`, `assistant.py`, `components/ai/infinity-ai-panel.tsx` |
 | Bounded: at most 3 tool rounds per question, 12 messages of 2,000 characters, and rate limits per user and per IP. | `assistant.py`, `routers/infinity_ai.py` |
-| Each question is audited **without its text**: `ai.merchant_assistant.query` / `ai.admin_assistant.query`, with outcome, tools used, refusal reason and provider error code only. Logs carry the same. Nothing goes to analytics; the panel is `ph-no-capture`. | `routers/infinity_ai.py` |
+| Language is wording only. `run_chat` resolves the reply language (the user's choice, or Auto by marker words in the latest question) and adds a language rule to the instructions. Fixed replies, refusals, status labels and meanings, failure reasons, tool notes and source labels come from vetted English and Kiswahili tables, so the model never translates a status. The refusal patterns cover Kiswahili phrasings of the same requests, and a test checks that each English and Kiswahili pair is refused for the same reason under every language setting. | `services/ai/language.py`, `security.py`, `lib/ai/i18n.ts` |
+| Each question is audited **without its text**: `ai.merchant_assistant.query` / `ai.admin_assistant.query`, with outcome, tools used, refusal reason, provider error code and reply language only. Logs carry the same. Nothing goes to analytics; the panel is `ph-no-capture`. | `routers/infinity_ai.py` |
 
 ### What is sent to OpenAI
 
@@ -191,4 +216,6 @@ No database migration is needed. Every table read already exists.
 | POST | `/v1/admin/ai/chat` | Super Admin (+ MFA) |
 | GET | `/v1/admin/platform-health` | Super Admin (+ MFA) |
 
-Tests: `apps/api/tests/test_infinity_ai.py`, `apps/web/src/components/ai/infinity-ai-panel.test.tsx`, `apps/web/src/components/portal/topbar.test.tsx`, `apps/web/src/components/admin/topbar.test.tsx`, `apps/web/src/components/super-admin/platform-health-view.test.tsx`.
+`POST .../ai/chat` takes `{"messages": [...], "language": "auto" | "en" | "sw"}` (default `auto`) and returns the `language` it replied in, with the disclaimer in that language. `GET .../ai/status` returns `disclaimer` and `disclaimer_sw`.
+
+Tests: `apps/api/tests/test_infinity_ai.py`, `apps/web/src/components/ai/infinity-ai-panel.test.tsx`, `apps/web/src/components/portal/infinity-ai-button.test.tsx`, `apps/web/src/components/portal/topbar.test.tsx`, `apps/web/src/components/admin/topbar.test.tsx`, `apps/web/src/components/super-admin/platform-health-view.test.tsx`.

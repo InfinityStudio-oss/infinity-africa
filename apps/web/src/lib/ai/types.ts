@@ -1,3 +1,5 @@
+import type { AiLanguage, AiLanguageChoice } from "./i18n";
+
 /** Shared between the merchant portal and Super Admin InfinityPay AI panels.
  * Mirrors apps/api/app/schemas/infinity_ai.py. */
 
@@ -9,12 +11,14 @@ export interface AiChatMessage {
 export interface AiChatReply {
   reply: string;
   status: "answered" | "refused" | "unavailable" | "limit_reached";
+  /** The language the reply is in, after the API resolved "auto". */
+  language: AiLanguage;
   /** Which read-only InfinityPay lookups the answer came from. */
   sources: string[];
   disclaimer: string;
 }
 
-export type AskInfinityAi = (messages: AiChatMessage[]) => Promise<AiChatReply>;
+export type AskInfinityAi = (messages: AiChatMessage[], language: AiLanguageChoice) => Promise<AiChatReply>;
 
 /** The API accepts at most 12 messages of at most 2,000 characters. */
 export const AI_MAX_MESSAGES = 12;
