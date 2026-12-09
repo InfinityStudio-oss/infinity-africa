@@ -11,7 +11,7 @@
  * No component should import mock-data.ts directly — only this file does.
  */
 
-import type { AiChatMessage, AiChatReply, MerchantPlatformStatus } from "@/lib/ai/types";
+import type { AiBriefing, AiChatMessage, AiChatReply, MerchantPlatformStatus } from "@/lib/ai/types";
 import type { AiLanguageChoice } from "@/lib/ai/i18n";
 import { getAccessTokenClient } from "@/lib/supabase/client-session";
 
@@ -1234,6 +1234,12 @@ export async function getOverviewReport(
 
 export async function askInfinityAi(messages: AiChatMessage[], language: AiLanguageChoice = "auto"): Promise<AiChatReply> {
   return apiWrite<AiChatReply>("/v1/merchant/ai/chat", "POST", { messages, language });
+}
+
+/** Today's figures for the InfinityPay AI panel, for the signed-in
+ * business only. No AI call; null when they cannot be loaded. */
+export async function getMerchantAiBriefing(): Promise<AiBriefing | null> {
+  return apiGet<AiBriefing>("/v1/merchant/ai/briefing");
 }
 
 /** One word per payment network, inferred from recent platform-wide

@@ -77,147 +77,256 @@ export function guessLanguage(text: string): AiLanguage | null {
   return null;
 }
 
+export type AiAttentionCode =
+  | "failed_payments_today"
+  | "pending_payments_today"
+  | "networks_with_failures"
+  | "stale_pending_payments"
+  | "stale_workers"
+  | "failed_webhooks"
+  | "delayed_webhooks"
+  | "unresolved_reconciliation";
+
 export interface AiPanelStrings {
   title: string;
-  subtitle: string;
   close: string;
+  newChat: string;
+  history: string;
+  backToChat: string;
+  noHistory: string;
+  historyNote: string;
+  deleteConversation: string;
   languageLabel: string;
   languageAuto: string;
-  examples: string;
+  suggested: string;
   youAsked: string;
   aiSaid: string;
   sourcesPrefix: string;
   checking: string;
   inputLabel: string;
+  placeholder: string;
   send: string;
   error: string;
   rateLimited: string;
+  dailyLimit: string;
   disclaimer: string;
+  usage: (used: number, limit: number) => string;
+  greeting: (timeOfDay: "morning" | "afternoon" | "evening", name: string | null) => string;
+  allClear: string;
+  needsAttention: string;
+  attention: Record<AiAttentionCode, (count: number) => string>;
+  cards: {
+    revenue_today: string;
+    collections_today: string;
+    successful_payments_today: string;
+    failed_payments_today: string;
+    pending_payments_today: string;
+    network_status: string;
+    platform_health: string;
+  };
+  networkWords: Record<"operating_normally" | "some_failures" | "partly_unknown" | "unknown", string>;
+  healthWords: Record<"operational" | "attention" | "partly_unknown", string>;
+  networkInferred: string;
+  truncated: string;
+  briefingUnavailable: string;
+  aiOff: string;
 }
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.replace("{n}", String(n)));
 
 export const AI_PANEL_STRINGS: Record<AiLanguage, AiPanelStrings> = {
   en: {
-    title: "Ask InfinityPay AI",
-    subtitle: "Read-only. It can look things up; it cannot change anything.",
+    title: "InfinityPay AI",
     close: "Close InfinityPay AI",
+    newChat: "New chat",
+    history: "Conversation history",
+    backToChat: "Back to chat",
+    noHistory: "No earlier conversations in this tab.",
+    historyNote: "Kept in this browser tab only, and forgotten when the tab closes.",
+    deleteConversation: "Delete conversation",
     languageLabel: "Reply language",
     languageAuto: "Auto (match my question)",
-    examples: "Example questions",
+    suggested: "Suggested questions",
     youAsked: "You asked: ",
     aiSaid: "InfinityPay AI: ",
     sourcesPrefix: "From: ",
     checking: "Checking InfinityPay records…",
     inputLabel: "Your question",
+    placeholder: "Ask InfinityPay AI anything…",
     send: "Send question",
     error: "InfinityPay AI couldn't answer just now. Please try again in a moment.",
     rateLimited: "Too many questions in a short time. Please wait a minute and try again.",
+    dailyLimit: "You've used today's InfinityPay AI questions. The allowance resets at midnight.",
     disclaimer:
-      "InfinityPay AI can make mistakes. The verified status of a payment is the one in InfinityPay's records; check the transaction before acting on it.",
+      "InfinityPay AI can make mistakes. It never moves money or changes settings. A payment's verified status is the one in InfinityPay's records.",
+    usage: (used, limit) => `${used} of ${limit} messages today`,
+    greeting: (timeOfDay, name) => {
+      const base = { morning: "Good morning", afternoon: "Good afternoon", evening: "Good evening" }[timeOfDay];
+      return name ? `${base}, ${name}` : base;
+    },
+    allClear: "Nothing needs attention today.",
+    needsAttention: "Needs attention",
+    attention: {
+      failed_payments_today: (n) => plural(n, "1 failed payment today", "{n} failed payments today"),
+      pending_payments_today: (n) => plural(n, "1 payment still pending", "{n} payments still pending"),
+      networks_with_failures: (n) =>
+        plural(n, "1 network seeing more failures than usual", "{n} networks seeing more failures than usual"),
+      stale_pending_payments: (n) =>
+        plural(n, "1 payment pending for over 30 minutes", "{n} payments pending for over 30 minutes"),
+      stale_workers: (n) => plural(n, "1 background worker is stale", "{n} background workers are stale"),
+      failed_webhooks: (n) => plural(n, "1 webhook failed after all retries", "{n} webhooks failed after all retries"),
+      delayed_webhooks: (n) => plural(n, "1 webhook delayed", "{n} webhooks delayed"),
+      unresolved_reconciliation: (n) =>
+        plural(n, "1 payment awaiting reconciliation", "{n} payments awaiting reconciliation"),
+    },
+    cards: {
+      revenue_today: "Revenue Today",
+      collections_today: "Collections Today",
+      successful_payments_today: "Successful Today",
+      failed_payments_today: "Failed Payments",
+      pending_payments_today: "Pending Payments",
+      network_status: "Payment Networks",
+      platform_health: "Platform Health",
+    },
+    networkWords: {
+      operating_normally: "Operating normally",
+      some_failures: "Some failures",
+      partly_unknown: "Partly unknown",
+      unknown: "Unknown",
+    },
+    healthWords: { operational: "Operational", attention: "Needs attention", partly_unknown: "Partly unknown" },
+    networkInferred:
+      "Network status is inferred from InfinityPay's recent payments. An official network status feed is not connected.",
+    truncated: "Busy day: these figures cover the first 5,000 payments, so they are a minimum.",
+    briefingUnavailable: "Today's figures couldn't be loaded.",
+    aiOff:
+      "InfinityPay AI answers are not switched on yet. Today's figures above come straight from InfinityPay's records.",
   },
   sw: {
-    title: "Uliza InfinityPay AI",
-    subtitle: "Inasoma tu. Inaweza kutafuta taarifa; haiwezi kubadilisha chochote.",
+    title: "InfinityPay AI",
     close: "Funga InfinityPay AI",
+    newChat: "Mazungumzo mapya",
+    history: "Historia ya mazungumzo",
+    backToChat: "Rudi kwenye mazungumzo",
+    noHistory: "Hakuna mazungumzo ya awali kwenye kichupo hiki.",
+    historyNote: "Huhifadhiwa kwenye kichupo hiki tu, na husahaulika kikifungwa.",
+    deleteConversation: "Futa mazungumzo",
     languageLabel: "Lugha ya majibu",
     languageAuto: "Otomatiki (kulingana na swali langu)",
-    examples: "Mifano ya maswali",
+    suggested: "Maswali yanayopendekezwa",
     youAsked: "Uliuliza: ",
-    aiSaid: "InfinityPay AI: ",
+    aiSaid: "Jibu la InfinityPay AI: ",
     sourcesPrefix: "Chanzo: ",
     checking: "Inakagua kumbukumbu za InfinityPay…",
     inputLabel: "Swali lako",
+    placeholder: "Uliza InfinityPay AI chochote…",
     send: "Tuma swali",
     error: "InfinityPay AI haikuweza kujibu kwa sasa. Tafadhali jaribu tena baada ya muda mfupi.",
     rateLimited: "Umeuliza maswali mengi kwa muda mfupi. Tafadhali subiri dakika moja kisha ujaribu tena.",
+    dailyLimit: "Umetumia maswali yote ya InfinityPay AI ya leo. Idadi huanza upya saa sita usiku.",
     disclaimer:
-      "InfinityPay AI inaweza kukosea. Hali iliyothibitishwa ya malipo ni ile iliyo kwenye kumbukumbu za InfinityPay; kagua muamala kabla ya kuchukua hatua.",
+      "InfinityPay AI inaweza kukosea. Haihamishi pesa wala kubadilisha mipangilio. Hali iliyothibitishwa ya malipo ni ile iliyo kwenye kumbukumbu za InfinityPay.",
+    usage: (used, limit) => `Ujumbe ${used} kati ya ${limit} leo`,
+    greeting: (timeOfDay, name) => {
+      const base = { morning: "Habari za asubuhi", afternoon: "Habari za mchana", evening: "Habari za jioni" }[timeOfDay];
+      return name ? `${base}, ${name}` : base;
+    },
+    allClear: "Hakuna kinachohitaji uangalizi leo.",
+    needsAttention: "Inahitaji uangalizi",
+    attention: {
+      failed_payments_today: (n) => `Malipo ${n} yaliyoshindikana leo`,
+      pending_payments_today: (n) => `Malipo ${n} bado yanasubiri`,
+      networks_with_failures: (n) =>
+        plural(n, "Mtandao 1 una hitilafu nyingi kuliko kawaida", "Mitandao {n} ina hitilafu nyingi kuliko kawaida"),
+      stale_pending_payments: (n) => `Malipo ${n} yamesubiri zaidi ya dakika 30`,
+      stale_workers: (n) =>
+        plural(n, "Mchakato 1 wa nyuma (worker) umesimama", "Michakato {n} ya nyuma (workers) imesimama"),
+      failed_webhooks: (n) =>
+        plural(n, "Webhook 1 imeshindikana baada ya majaribio yote", "Webhooks {n} zimeshindikana baada ya majaribio yote"),
+      delayed_webhooks: (n) => plural(n, "Webhook 1 imechelewa", "Webhooks {n} zimechelewa"),
+      unresolved_reconciliation: (n) => `Malipo ${n} yanasubiri ulinganisho wa kumbukumbu`,
+    },
+    cards: {
+      revenue_today: "Mapato ya Leo",
+      collections_today: "Makusanyo ya Leo",
+      successful_payments_today: "Yaliyofanikiwa Leo",
+      failed_payments_today: "Malipo Yaliyoshindikana",
+      pending_payments_today: "Malipo Yanayosubiri",
+      network_status: "Mitandao ya Malipo",
+      platform_health: "Hali ya Mfumo",
+    },
+    networkWords: {
+      operating_normally: "Inafanya kazi kawaida",
+      some_failures: "Hitilafu kadhaa",
+      partly_unknown: "Haijulikani kwa sehemu",
+      unknown: "Haijulikani",
+    },
+    healthWords: { operational: "Inafanya kazi", attention: "Inahitaji uangalizi", partly_unknown: "Haijulikani kwa sehemu" },
+    networkInferred:
+      "Hali ya mitandao inakisiwa kutokana na malipo ya hivi karibuni ya InfinityPay. Taarifa rasmi za mitandao hazijaunganishwa.",
+    truncated: "Siku yenye shughuli nyingi: takwimu hizi zinahusu malipo 5,000 ya kwanza, kwa hiyo ni kiwango cha chini.",
+    briefingUnavailable: "Takwimu za leo hazikuweza kupakiwa.",
+    aiOff:
+      "Majibu ya InfinityPay AI bado hayajawashwa. Takwimu za leo hapo juu zinatoka moja kwa moja kwenye kumbukumbu za InfinityPay.",
   },
 };
 
 /** What differs between the merchant and Super Admin panels. */
 export interface AiPanelCopy {
-  intro: Record<AiLanguage, string>;
-  placeholder: Record<AiLanguage, string>;
   suggestions: Record<AiLanguage, string[]>;
 }
 
 export const MERCHANT_AI_COPY: AiPanelCopy = {
-  intro: {
-    en: "Ask about your own payments: whether one succeeded, why one failed, or its ledger entries. Use a reference, the customer's phone number, or the exact amount and date.",
-    sw: "Uliza kuhusu malipo ya biashara yako: kama malipo yamefanikiwa, kwa nini yameshindikana, au maingizo yake ya leja (ledger). Tumia kumbukumbu (reference), namba ya simu ya mteja, au kiasi kamili na tarehe.",
-  },
-  placeholder: { en: "Ask about a payment…", sw: "Uliza kuhusu malipo…" },
   suggestions: {
     en: [
-      "Was the payment from 0755 123 456 today successful?",
-      "Check transaction reference TXN-…",
-      "Find my failed collection from yesterday for 15,000 TZS",
-      "Show the ledger entries for this transaction",
+      "Show today's successful payments",
+      "Why did today's failed payments fail?",
+      "Which payments are still pending?",
+      "Give me a summary of today's activity",
+      "Are payment networks working normally?",
     ],
     sw: [
-      "Je, malipo kutoka 0755 123 456 leo yamefanikiwa?",
-      "Angalia muamala wenye kumbukumbu TXN-…",
-      "Tafuta malipo yangu ya jana ya TZS 15,000 yaliyoshindikana",
-      "Nionyeshe maingizo ya leja ya muamala huu",
+      "Nionyeshe malipo yaliyofanikiwa leo",
+      "Kwa nini malipo ya leo yalishindikana?",
+      "Ni malipo gani bado yanasubiri?",
+      "Nipe muhtasari wa shughuli za leo",
+      "Je, mitandao ya malipo inafanya kazi kawaida?",
     ],
   },
 };
 
 export const ADMIN_AI_COPY: AiPanelCopy = {
-  intro: {
-    en: "Ask about platform and provider health. Answers are advisory, come from aggregate InfinityPay telemetry, and state their evidence window and confidence. Nothing here changes routing, payments or merchants.",
-    sw: "Uliza kuhusu hali ya mfumo na ya watoa huduma. Majibu ni ushauri tu, yanatokana na takwimu za jumla za InfinityPay, na yanaeleza kipindi cha ushahidi na kiwango cha uhakika. Hakuna kitu hapa kinachobadilisha njia za malipo (routing), malipo au wafanyabiashara.",
-  },
-  placeholder: { en: "Ask about platform health…", sw: "Uliza kuhusu hali ya mfumo…" },
   suggestions: {
     en: [
-      "How healthy is the platform right now?",
+      "Summarize platform health today",
+      "How did payments go across the platform today?",
       "Are any mobile networks seeing more provider failures than usual?",
       "Is webhook delivery keeping up?",
-      "How many payments are waiting on reconciliation, and how confident are you?",
+      "How many payments are waiting on reconciliation?",
     ],
     sw: [
-      "Mfumo uko katika hali gani sasa hivi?",
-      "Je, kuna mtandao wa simu wenye hitilafu nyingi za upande wa mtoa huduma kuliko kawaida?",
+      "Nipe muhtasari wa hali ya mfumo leo",
+      "Malipo yameendaje kwenye mfumo mzima leo?",
+      "Je, kuna mtandao wa simu wenye hitilafu nyingi za mtoa huduma kuliko kawaida?",
       "Je, utumaji wa webhooks unaenda vizuri?",
-      "Malipo mangapi yanasubiri ulinganisho wa kumbukumbu (reconciliation), na una uhakika kiasi gani?",
+      "Malipo mangapi yanasubiri ulinganisho wa kumbukumbu (reconciliation)?",
     ],
   },
 };
 
-/** The merchant panel's network line. Operator names are never translated. */
-export const NETWORK_STATUS_STRINGS: Record<
-  AiLanguage,
-  {
-    overall: Record<"operating_normally" | "some_failures" | "partly_unknown" | "unknown", string>;
-    unavailable: string;
-    someFailures: string;
-    unknown: string;
-    note: string;
-  }
-> = {
-  en: {
-    overall: {
-      operating_normally: "Payment networks: operating normally",
-      some_failures: "Payment networks: some networks are seeing more failures than usual",
-      partly_unknown: "Payment networks: mostly normal, some without enough recent data",
-      unknown: "Payment networks: status unknown (not enough recent data)",
-    },
-    unavailable: "Payment networks: status unavailable",
-    someFailures: "more failures than usual",
-    unknown: "unknown",
-    note: "Inferred from InfinityPay's recent payments; not an official network statement.",
-  },
-  sw: {
-    overall: {
-      operating_normally: "Mitandao ya malipo: inafanya kazi kama kawaida",
-      some_failures: "Mitandao ya malipo: baadhi ya mitandao ina hitilafu nyingi kuliko kawaida",
-      partly_unknown: "Mitandao ya malipo: mingi iko sawa, mingine haina taarifa za kutosha za hivi karibuni",
-      unknown: "Mitandao ya malipo: hali haijulikani (hakuna taarifa za kutosha za hivi karibuni)",
-    },
-    unavailable: "Mitandao ya malipo: hali haipatikani kwa sasa",
-    someFailures: "hitilafu nyingi kuliko kawaida",
-    unknown: "haijulikani",
-    note: "Inakisiwa kutokana na malipo ya hivi karibuni ya InfinityPay; si taarifa rasmi ya mtandao.",
-  },
-};
+/** Money as the briefing shows it: "TZS 20,000.00". Amounts arrive as
+ * decimal strings and are never rounded beyond two places. */
+export function formatMoney(amounts: { currency: string; amount: string }[]): string {
+  if (amounts.length === 0) return "TZS 0.00";
+  const format = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return amounts.map((a) => `${a.currency} ${format.format(Number(a.amount))}`).join(" · ");
+}
+
+// Tanzanian mobile numbers, as in the API's security.py. Used only to
+// mask a number in a conversation's title in the history list.
+const PHONE = /(?<![\w\d])(?:\+?255|0)?[\s-]?[67]\d{2}[\s-]?\d{3}[\s-]?\d{3}(?![\w\d])/g;
+
+export function conversationTitle(question: string): string {
+  const masked = question.replace(PHONE, (m) => ` ••• ••• ${m.replace(/\D/g, "").slice(-3)}`).replace(/\s+/g, " ").trim();
+  return masked.length > 60 ? `${masked.slice(0, 57)}…` : masked;
+}

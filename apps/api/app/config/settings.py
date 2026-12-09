@@ -921,6 +921,9 @@ class Settings(BaseSettings):
     # Per signed-in user, per minute. One question can mean several
     # provider calls and database reads, so this is deliberately low.
     ai_chat_max_per_minute_per_user: int = 10
+    # Questions per user per Dar es Salaam day that reach the AI provider.
+    # Counted from audit_logs; see app/services/ai/usage.py.
+    ai_daily_messages_per_user: int = 100
 
     @property
     def ai_configured(self) -> bool:

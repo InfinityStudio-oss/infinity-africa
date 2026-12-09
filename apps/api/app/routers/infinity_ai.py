@@ -4,12 +4,14 @@ Merchant (portal session, MERCHANT_ADMIN / MERCHANT_STAFF, the roles that
 can already see transactions):
 
     GET  /v1/merchant/ai/status
+    GET  /v1/merchant/ai/briefing         (today's figures; no AI call)
     POST /v1/merchant/ai/chat
     GET  /v1/merchant/platform-status     (one word per network, no figures)
 
 Super Admin (require_super_admin: platform role AND, where enforced, MFA):
 
     GET  /v1/admin/ai/status
+    GET  /v1/admin/ai/briefing            (platform aggregates; no AI call)
     POST /v1/admin/ai/chat                (aggregate health only)
     GET  /v1/admin/platform-health
 
@@ -26,9 +28,10 @@ in InfinityPay AI. See docs/INFINITY_AI.md.
 """
 
 import logging
+from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.auth import require_own_merchant_role, require_super_admin
 from app.config import get_settings
@@ -39,17 +42,22 @@ from app.schemas.auth import AuthenticatedUser, MerchantMembership
 from app.schemas.common import APIResponse
 from app.schemas.enums import UserRole
 from app.schemas.infinity_ai import (
+    AiBriefingResponse,
     AiStatusResponse,
+    AiUsage,
     ChatRequest,
     ChatResponse,
     MerchantPlatformStatusResponse,
     PlatformHealthResponse,
 )
+from app.services.admin_directory import best_effort_user_profile
 from app.services.ai import openai_provider
 from app.services.ai.assistant import ChatMessage, ChatOutcome, run_chat
+from app.services.ai.briefing import admin_briefing, first_name, merchant_briefing
 from app.services.ai.language import DISCLAIMERS, SOURCE_LABELS
 from app.services.ai.readonly import ReadOnlyClient
 from app.services.ai.tools import ToolContext
+from app.services.ai.usage import counts_toward_allowance, used_today
 from app.services.audit import write_audit_log_best_effort
 from app.services.platform_health import build_platform_health, merchant_safe_status
 
@@ -102,20 +110,50 @@ def _limit_per_user(user_id) -> None:
     )
 
 
-def _status() -> AiStatusResponse:
-    return AiStatusResponse(
-        enabled=get_settings().ai_configured, disclaimer=DISCLAIMERS["en"], disclaimer_sw=DISCLAIMERS["sw"]
+def _usage(user_id) -> AiUsage:
+    return AiUsage(
+        used=used_today(get_supabase_admin(), user_id=user_id, now=datetime.now(timezone.utc)),
+        limit=get_settings().ai_daily_messages_per_user,
     )
 
 
-def _response(outcome: ChatOutcome) -> ChatResponse:
+def _check_daily_allowance(user_id) -> AiUsage:
+    usage = _usage(user_id)
+    if usage.used >= usage.limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"You've used today's {usage.limit} InfinityPay AI questions. The allowance resets at "
+                "midnight, Dar es Salaam time."
+            ),
+        )
+    return usage
+
+
+def _status(user_id) -> AiStatusResponse:
+    return AiStatusResponse(
+        enabled=get_settings().ai_configured,
+        disclaimer=DISCLAIMERS["en"],
+        disclaimer_sw=DISCLAIMERS["sw"],
+        usage=_usage(user_id),
+    )
+
+
+def _response(outcome: ChatOutcome, usage_before: AiUsage) -> ChatResponse:
+    counted = counts_toward_allowance({"status": outcome.status, "provider_error": outcome.provider_error})
     return ChatResponse(
         reply=outcome.reply,
         status=outcome.status,
         language=outcome.language,
         sources=_sources(outcome),
         disclaimer=DISCLAIMERS[outcome.language],
+        usage=AiUsage(used=usage_before.used + (1 if counted else 0), limit=usage_before.limit),
     )
+
+
+def _first_name(user_id) -> str | None:
+    # The signed-in user's own display name, from their auth profile.
+    return first_name(best_effort_user_profile(get_supabase_admin(), user_id).get("full_name"))
 
 
 def _messages(body: ChatRequest) -> list[ChatMessage]:
@@ -127,9 +165,29 @@ def _messages(body: ChatRequest) -> list[ChatMessage]:
 
 @merchant_router.get("/ai/status", response_model=APIResponse[AiStatusResponse])
 def merchant_ai_status(
-    _membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_LOOKUP_ROLES))],
+    membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_LOOKUP_ROLES))],
 ):
-    return APIResponse(data=_status())
+    return APIResponse(data=_status(membership.user_id))
+
+
+@merchant_router.get("/ai/briefing", response_model=APIResponse[AiBriefingResponse])
+def merchant_ai_briefing(
+    membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_LOOKUP_ROLES))],
+    _ip_limit: Annotated[None, Depends(rate_limit(scope="infinity_ai_briefing_ip", limit=30, window_seconds=60))],
+):
+    """Today's figures for the caller's own business. Read-only, and no
+    AI provider call: it works even when the assistant is off."""
+    data = merchant_briefing(
+        ReadOnlyClient(get_supabase_admin()), merchant_id=str(membership.merchant_id), now=datetime.now(timezone.utc)
+    )
+    return APIResponse(
+        data=AiBriefingResponse(
+            **data,
+            first_name=_first_name(membership.user_id),
+            usage=_usage(membership.user_id),
+            ai_enabled=get_settings().ai_configured,
+        )
+    )
 
 
 @merchant_router.post("/ai/chat", response_model=APIResponse[ChatResponse])
@@ -141,6 +199,7 @@ def merchant_ai_chat(
 ):
     """Answer one question about the caller's own payments. Read-only."""
     _limit_per_user(membership.user_id)
+    usage = _check_daily_allowance(membership.user_id)
     ctx = ToolContext(
         db=ReadOnlyClient(get_supabase_admin()),
         scope="merchant",
@@ -156,7 +215,7 @@ def merchant_ai_chat(
     _audit(scope="merchant_assistant", actor_id=membership.user_id, merchant_id=membership.merchant_id, outcome=outcome, request=request)
     logger.info("ai_chat scope=merchant status=%s tools=%d", outcome.status, len(outcome.tools_used))
     return APIResponse(
-        data=_response(outcome)
+        data=_response(outcome, usage)
     )
 
 
@@ -174,8 +233,26 @@ def merchant_platform_status(
 
 
 @admin_router.get("/ai/status", response_model=APIResponse[AiStatusResponse])
-def admin_ai_status(_admin: Annotated[AuthenticatedUser, Depends(require_super_admin)]):
-    return APIResponse(data=_status())
+def admin_ai_status(admin: Annotated[AuthenticatedUser, Depends(require_super_admin)]):
+    return APIResponse(data=_status(admin.id))
+
+
+@admin_router.get("/ai/briefing", response_model=APIResponse[AiBriefingResponse])
+def admin_ai_briefing(
+    admin: Annotated[AuthenticatedUser, Depends(require_super_admin)],
+    _ip_limit: Annotated[None, Depends(rate_limit(scope="infinity_ai_admin_briefing_ip", limit=30, window_seconds=60))],
+):
+    """Platform-wide figures and health for the Super Admin panel.
+    Aggregates only, and no AI provider call."""
+    data = admin_briefing(ReadOnlyClient(get_supabase_admin()), settings=get_settings(), now=datetime.now(timezone.utc))
+    return APIResponse(
+        data=AiBriefingResponse(
+            **data,
+            first_name=_first_name(admin.id),
+            usage=_usage(admin.id),
+            ai_enabled=get_settings().ai_configured,
+        )
+    )
 
 
 @admin_router.post("/ai/chat", response_model=APIResponse[ChatResponse])
@@ -187,6 +264,7 @@ def admin_ai_chat(
 ):
     """Advisory, aggregate-only health questions. Changes nothing."""
     _limit_per_user(admin.id)
+    usage = _check_daily_allowance(admin.id)
     ctx = ToolContext(db=ReadOnlyClient(get_supabase_admin()), scope="super_admin", merchant_id=None)
     outcome = run_chat(
         provider=openai_provider.get_ai_provider(),
@@ -198,7 +276,7 @@ def admin_ai_chat(
     _audit(scope="admin_assistant", actor_id=admin.id, merchant_id=None, outcome=outcome, request=request)
     logger.info("ai_chat scope=super_admin status=%s tools=%d", outcome.status, len(outcome.tools_used))
     return APIResponse(
-        data=_response(outcome)
+        data=_response(outcome, usage)
     )
 
 

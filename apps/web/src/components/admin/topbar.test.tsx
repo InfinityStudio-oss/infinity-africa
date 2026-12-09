@@ -9,6 +9,23 @@ vi.mock("next/navigation", () => ({
 const askAdminInfinityAiAction = vi.fn();
 vi.mock("@/lib/admin/live-actions", () => ({
   askAdminInfinityAiAction: (...args: unknown[]) => askAdminInfinityAiAction(...args),
+  getAdminAiBriefingAction: vi.fn().mockResolvedValue({
+    scope: "super_admin",
+    time_of_day: "morning",
+    first_name: "Asha",
+    cards: {
+      collections_today: [{ currency: "TZS", amount: "0.00" }],
+      successful_payments_today: 0,
+      failed_payments_today: 0,
+      pending_payments_today: 0,
+      platform_health: "operational",
+    },
+    attention: [],
+    truncated: false,
+    official_network_status_connected: false,
+    usage: { used: 0, limit: 100 },
+    ai_enabled: true,
+  }),
 }));
 
 vi.mock("@/lib/supabase/logout", () => ({
@@ -105,8 +122,10 @@ describe("AdminTopbar", () => {
     render(<AdminTopbar onOpenSidebar={() => {}} />);
     const trigger = screen.getByRole("button", { name: "Ask InfinityPay AI" });
     fireEvent.click(trigger);
-    const dialog = screen.getByRole("dialog", { name: /Ask InfinityPay AI/i });
-    expect(within(dialog).getByText(/Nothing here changes routing, payments or merchants/)).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "InfinityPay AI" });
+    expect(await within(dialog).findByText("Good morning, Asha")).toBeInTheDocument();
+    expect(within(dialog).getByText("Platform Health").nextSibling).toHaveTextContent("Operational");
+    expect(within(dialog).getByText(/never moves money or changes settings/)).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(trigger).toHaveFocus();
   });

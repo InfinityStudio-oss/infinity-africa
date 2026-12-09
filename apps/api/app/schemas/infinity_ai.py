@@ -28,6 +28,13 @@ class ChatRequest(BaseModel):
     language: Literal["auto", "en", "sw"] = "auto"
 
 
+class AiUsage(BaseModel):
+    """Questions today that reached the AI provider, and the daily allowance."""
+
+    used: int
+    limit: int
+
+
 class ChatResponse(BaseModel):
     reply: str
     status: Literal["answered", "refused", "unavailable", "limit_reached"]
@@ -36,12 +43,31 @@ class ChatResponse(BaseModel):
     # Which read-only lookups ran, so the user can see where the answer came from.
     sources: list[str]
     disclaimer: str
+    usage: AiUsage
 
 
 class AiStatusResponse(BaseModel):
     enabled: bool
     disclaimer: str
     disclaimer_sw: str
+    usage: AiUsage
+
+
+class AiBriefingResponse(BaseModel):
+    """Figures for the panel's opening view. Codes and numbers only; the
+    web panel words them in the chosen language."""
+
+    model_config = ConfigDict(extra="allow")
+
+    scope: Literal["merchant", "super_admin"]
+    time_of_day: Literal["morning", "afternoon", "evening"]
+    first_name: str | None
+    cards: dict[str, Any]
+    attention: list[dict[str, Any]]
+    truncated: bool
+    official_network_status_connected: bool
+    usage: AiUsage
+    ai_enabled: bool
 
 
 class NetworkStatus(BaseModel):

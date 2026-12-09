@@ -4,12 +4,13 @@ import { useRef, useState } from "react";
 
 import { InfinityAiPanel } from "@/components/ai/infinity-ai-panel";
 import { Icon } from "@/components/portal/icon";
-import { askAdminInfinityAiAction } from "@/lib/admin/live-actions";
+import { askAdminInfinityAiAction, getAdminAiBriefingAction } from "@/lib/admin/live-actions";
 import { ADMIN_AI_COPY } from "@/lib/ai/i18n";
 
-/** Super Admin header entry point for InfinityPay AI. Advisory only: it reads
- * aggregate health and cannot change routing, payments, merchants or
- * configuration. Those stay on their own pages, behind MFA and audit. */
+/** Super Admin header entry point for InfinityPay AI. Opens on platform-wide
+ * figures and health (no AI call). Advisory only: it reads aggregates and
+ * cannot change routing, payments, merchants or configuration. Those stay
+ * on their own pages, behind MFA and audit. */
 export function AdminInfinityAiButton() {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -32,6 +33,7 @@ export function AdminInfinityAiButton() {
         open={open}
         onClose={() => setOpen(false)}
         ask={askAdminInfinityAiAction}
+        loadBriefing={getAdminAiBriefingAction}
         returnFocusRef={buttonRef}
         copy={ADMIN_AI_COPY}
       />

@@ -14,12 +14,22 @@ The **Ask InfinityPay AI** button in the top bar of the merchant portal opens th
 
 Who can use it: **Admin** and **Staff**, the same roles that can see transactions. Developer accounts cannot.
 
+The panel opens as a drawer on the right, like Infinity Billing's assistant:
+
+- **Greeting and today's figures.** "Good afternoon, Neema", then what needs attention ("1 failed payment today · 3 payments still pending") and cards for Revenue Today, Successful Today, Failed Payments, Pending Payments and Payment Networks. These come straight from InfinityPay's records for your business, for today in Dar es Salaam time. Opening the panel does not use the AI, so the figures are shown even when the AI is off. On a very busy day (over 5,000 payments) the panel says the figures are a minimum.
+- **Payment Networks** is one word (operating normally, some failures, partly unknown, unknown). It is inferred from InfinityPay's recent payments; no official network status feed is connected, and the panel says so.
+- **Suggested questions** ask straight away when clicked.
+- **New chat** (+) starts a fresh conversation. **History** (clock) lists earlier conversations. History is kept **in this browser tab only** and is forgotten when the tab closes: conversations can contain customers' phone numbers, so they are never saved on a server or in the browser. Phone numbers in history titles are masked.
+- **Messages today:** the footer shows how many of today's questions you have used, for example "4 of 100 messages today".
+
 ### Questions it can answer
 
 - "Was the payment from 0755 123 456 today successful?"
 - "Check transaction reference TXN-20261209-AB12CD."
 - "Find my failed collection from yesterday for 15,000 TZS."
 - "Show the ledger entries for this transaction."
+- "Show today's successful payments." / "Which payments are still pending?" (lists at most 10, newest first, for one day)
+- "Give me a summary of today's activity."
 - "Are payment networks working normally?"
 - "Je, malipo kutoka 0755 123 456 leo yamefanikiwa?"
 - "Kwa nini malipo yangu ya jana yalishindikana?"
@@ -64,8 +74,9 @@ Limits:
 
 - **Dates:** at most 31 days per search. Searches by phone or amount default to the last 30 days.
 - **Results:** at most 5 payments are returned. If more than one payment matches, InfinityPay AI says so and asks for a reference, the exact amount or the date. It does not pick one for you.
-- **No broad searches:** "all my failed payments this month" is refused, because a status or date on its own would list your history.
+- **No broad searches:** "all my failed payments this month" is refused, because a status or date on its own would list your history. Listing is only for **one day** at a time (within the last 31 days), at most 10 payments, newest first; the rest are on the Transactions page.
 - **Rate limit:** 10 questions per minute per user (`AI_CHAT_MAX_PER_MINUTE_PER_USER`).
+- **Daily allowance:** 100 questions per user per day, Dar es Salaam time (`AI_DAILY_MESSAGES_PER_USER`). Questions refused before the AI runs, and questions while the AI is off, do not count. When the allowance is used up, the panel says so until midnight.
 
 ### What a result contains
 
@@ -155,7 +166,7 @@ InfinityPay has **no provider routing switch**, so this work adds **status only*
 
 ### Super Admin InfinityPay AI
 
-The **Ask InfinityPay AI** button in the Super Admin top bar opens an advisory assistant. Its only tool is the aggregate health summary above.
+The **Ask InfinityPay AI** button in the Super Admin top bar opens an advisory assistant in the same drawer. It opens on platform-wide figures for today (Collections Today, successful, failed and pending payments, and Platform Health) and what needs attention: failed payments, payments pending over 30 minutes, stale workers, failed or delayed webhooks, payments awaiting reconciliation and networks with elevated failures. Its tools are the aggregate health summary above and platform-wide payment activity for one day; both are aggregates only.
 
 It will:
 
@@ -180,7 +191,9 @@ The boundary is in the API (`apps/api/app/services/ai/`), not in the prompt and 
 | Control | Where |
 |---|---|
 | Merchant comes from the verified session (`require_own_merchant_role`, no super-admin bypass). The request body has no merchant, scope or tool field (`extra="forbid"`). | `routers/infinity_ai.py`, `schemas/infinity_ai.py` |
-| Only four tools exist, all read-only, offered per scope: `find_payments`, `get_payment_ledger`, `get_payment_network_status` (merchant), and `get_platform_health` (Super Admin). No tool takes a merchant ID. Arguments are strict (`extra="forbid"`). | `services/ai/tools.py` |
+| Seven tools exist, all read-only, offered per scope: `find_payments`, `list_payments` (one day, at most 10), `get_daily_summary`, `get_payment_ledger`, `get_payment_network_status` (merchant), and `get_platform_health`, `get_platform_activity` (Super Admin, aggregates only). No tool takes a merchant ID. Arguments are strict (`extra="forbid"`). | `services/ai/tools.py` |
+| The briefing (`GET .../ai/briefing`) is computed from InfinityPay's records with the same `ReadOnlyClient` and no provider call. Merchant figures are filtered to the session's merchant, twice. | `services/ai/briefing.py` |
+| The daily allowance is counted from the existing `ai.*.query` audit rows (no new table). Audit writes are best effort, so a failed write leaves a question uncounted: the allowance can be slightly generous, never stricter. | `services/ai/usage.py` |
 | Tools hold a `ReadOnlyClient`: `select` only, on an allowlist of tables. Insert, update, upsert, delete, `rpc`, storage and other tables raise before a query is built. | `services/ai/readonly.py` |
 | Requests for secrets, SQL, cross-merchant data, money movement and account changes are refused before the provider is called. | `services/ai/security.py` |
 | Full phone numbers are replaced with `[phone_N]` placeholders before anything reaches the provider. The number stays in a per-request vault the lookup tool resolves server-side. Results carry masked numbers; the reply is scrubbed again. | `services/ai/security.py` |
@@ -201,7 +214,7 @@ Credentials, secrets, webhook payloads and full phone numbers are never sent.
 
 ### Configuration
 
-InfinityPay AI is off by default. It turns on only when all three are set: `AI_ENABLED=true`, `OPENAI_API_KEY` and `AI_MODEL`. Until then the panel says "not configured" and nothing is sent anywhere. Optional settings: `OPENAI_BASE_URL`, `AI_TIMEOUT_SECONDS` (30), `AI_MAX_OUTPUT_TOKENS` (900), `AI_MAX_TOOL_ROUNDS` (3), `AI_CHAT_MAX_PER_MINUTE_PER_USER` (10).
+InfinityPay AI is off by default. It turns on only when all three are set: `AI_ENABLED=true`, `OPENAI_API_KEY` and `AI_MODEL`. Until then the panel says "not configured" and nothing is sent anywhere. Optional settings: `OPENAI_BASE_URL`, `AI_TIMEOUT_SECONDS` (30), `AI_MAX_OUTPUT_TOKENS` (900), `AI_MAX_TOOL_ROUNDS` (3), `AI_CHAT_MAX_PER_MINUTE_PER_USER` (10), `AI_DAILY_MESSAGES_PER_USER` (100).
 
 No database migration is needed. Every table read already exists.
 
@@ -210,12 +223,14 @@ No database migration is needed. Every table read already exists.
 | Method | Path | Who |
 |---|---|---|
 | GET | `/v1/merchant/ai/status` | Merchant Admin / Staff |
+| GET | `/v1/merchant/ai/briefing` | Merchant Admin / Staff |
 | POST | `/v1/merchant/ai/chat` | Merchant Admin / Staff |
 | GET | `/v1/merchant/platform-status` | Merchant Admin / Staff |
 | GET | `/v1/admin/ai/status` | Super Admin (+ MFA) |
+| GET | `/v1/admin/ai/briefing` | Super Admin (+ MFA) |
 | POST | `/v1/admin/ai/chat` | Super Admin (+ MFA) |
 | GET | `/v1/admin/platform-health` | Super Admin (+ MFA) |
 
-`POST .../ai/chat` takes `{"messages": [...], "language": "auto" | "en" | "sw"}` (default `auto`) and returns the `language` it replied in, with the disclaimer in that language. `GET .../ai/status` returns `disclaimer` and `disclaimer_sw`.
+`POST .../ai/chat` takes `{"messages": [...], "language": "auto" | "en" | "sw"}` (default `auto`) and returns the `language` it replied in, with the disclaimer in that language and `usage` (`{"used": n, "limit": 100}`). Over the daily allowance it returns 429. `GET .../ai/status` returns `disclaimer`, `disclaimer_sw` and `usage`. `GET .../ai/briefing` returns `time_of_day`, `first_name`, `cards`, `attention` (codes and counts; the panel words them), `truncated`, `official_network_status_connected`, `usage` and `ai_enabled`.
 
 Tests: `apps/api/tests/test_infinity_ai.py`, `apps/web/src/components/ai/infinity-ai-panel.test.tsx`, `apps/web/src/components/portal/infinity-ai-button.test.tsx`, `apps/web/src/components/portal/topbar.test.tsx`, `apps/web/src/components/admin/topbar.test.tsx`, `apps/web/src/components/super-admin/platform-health-view.test.tsx`.

@@ -20,7 +20,7 @@
  */
 export const USED_ICON_NAMES = [
   "account_balance", "account_balance_wallet", "add", "add_circle", "add_link",
-  "admin_panel_settings", "alternate_email", "announcement", "api", "arrow_back", "arrow_forward",
+  "admin_panel_settings", "alternate_email", "announcement", "api", "arrow_back", "arrow_forward", "arrow_upward",
   "assignment_ind", "auto_awesome", "badge", "balance", "bar_chart", "battery_full", "block",
   "bolt", "business", "call", "cancel", "card_giftcard", "check", "check_circle", "checklist",
   "chevron_left", "chevron_right", "close", "code", "collections", "confirmation_number",

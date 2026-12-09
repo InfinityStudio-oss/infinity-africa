@@ -17,7 +17,9 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.main import app
+from app.routers import infinity_ai as infinity_ai_router
 from app.services.ai import openai_provider
+from app.services.ai import usage as ai_usage
 from app.services.ai.language import (
     BLOCK_MESSAGES_SW,
     DISCLAIMERS,
@@ -369,7 +371,15 @@ def test_how_to_questions_are_still_answered():
 
 
 def test_only_read_only_tools_exist():
-    assert set(TOOLS) == {"find_payments", "get_payment_ledger", "get_payment_network_status", "get_platform_health"}
+    assert set(TOOLS) == {
+        "find_payments",
+        "list_payments",
+        "get_daily_summary",
+        "get_payment_ledger",
+        "get_payment_network_status",
+        "get_platform_health",
+        "get_platform_activity",
+    }
     for name in TOOLS:
         for verb in ("create", "update", "delete", "approve", "reject", "retry", "reverse", "refund", "settle", "release", "transfer", "send", "set_"):
             assert verb not in name
@@ -389,7 +399,13 @@ def test_merchant_cannot_use_the_admin_health_tool_and_vice_versa(fake_client, m
     _ask("how is the platform", headers)
     assert provider.tool_outputs()[0]["error"] == "tool_not_permitted"
     assert "get_platform_health" not in provider.tools_offered[0]
-    assert set(provider.tools_offered[0]) == {"find_payments", "get_payment_ledger", "get_payment_network_status"}
+    assert set(provider.tools_offered[0]) == {
+        "find_payments",
+        "list_payments",
+        "get_daily_summary",
+        "get_payment_ledger",
+        "get_payment_network_status",
+    }
 
 
 def test_read_only_client_refuses_every_write(fake_client):
@@ -686,7 +702,7 @@ def test_admin_ai_gets_aggregates_only_and_is_audited(fake_client, monkeypatch):
     provider = _use(monkeypatch, ScriptedProvider([("get_platform_health", {}), ("find_payments", {"reference": "X-123"})]))
     response = _ask("How healthy is the platform?", auth_headers(admin_id), path="/v1/admin/ai/chat")
     assert response.status_code == 200, response.text
-    assert provider.tools_offered[0] == ["get_platform_health"]
+    assert provider.tools_offered[0] == ["get_platform_health", "get_platform_activity"]
     outputs = [json.loads(i["output"]) for s_ in provider.sent for i in s_["items"] if i.get("type") == "function_call_output"]
     assert outputs[0]["providers"]["basis"] == "inferred_from_infinitypay_telemetry"
     assert outputs[-1]["error"] == "tool_not_permitted"  # merchant lookups are not available to admin AI
@@ -987,7 +1003,7 @@ def test_admin_assistant_answers_in_kiswahili_with_the_same_tools(fake_client, m
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["language"] == "sw"
-    assert provider.tools_offered[0] == ["get_platform_health"]
+    assert provider.tools_offered[0] == ["get_platform_health", "get_platform_activity"]
     assert "advisory" in provider.sent[0]["instructions"]
     assert "makadirio" in provider.sent[0]["instructions"]
     assert provider.tool_outputs()[-1]["error"] == "tool_not_permitted"
@@ -1008,3 +1024,196 @@ def test_sources_are_named_in_the_reply_language(fake_client, monkeypatch):
     _use(monkeypatch, ScriptedProvider([("find_payments", {"reference": row["merchant_reference"]})]))
     data = _ask_in("Angalia malipo haya", headers, "sw").json()["data"]
     assert data["sources"] == ["Kumbukumbu za malipo za InfinityPay"]
+
+
+# --- briefing, daily allowance, today's activity ----------------------------------
+
+
+
+@pytest.fixture
+def named(monkeypatch):
+    monkeypatch.setattr(
+        infinity_ai_router, "best_effort_user_profile", lambda _client, _uid: {"full_name": "Neema Mushi", "email": None}
+    )
+
+
+def _today_payment(fake_client, merchant_id, status, amount="1000.00", minutes_ago=5, **extra):
+    created = (NOW - timedelta(minutes=minutes_ago)).isoformat()
+    return _collection(fake_client, merchant_id, status=status, amount=amount, created_at=created, updated_at=created, **extra)
+
+
+def test_merchant_briefing_counts_only_todays_own_payments_and_needs_no_ai(fake_client, monkeypatch, named):
+    merchant_id, headers = _member(fake_client)
+    other = create_merchant(fake_client)["id"]
+    _today_payment(fake_client, merchant_id, "successful", "15000.00")
+    _today_payment(fake_client, merchant_id, "successful", "5000.00")
+    _today_payment(fake_client, merchant_id, "failed")
+    _today_payment(fake_client, merchant_id, "pending", minutes_ago=45)
+    _today_payment(fake_client, merchant_id, "successful", "99999.00", minutes_ago=60 * 24 * 3)  # not today
+    _today_payment(fake_client, other, "successful", "77777.00")  # another business
+    provider = _use(monkeypatch, ScriptedProvider())
+
+    response = client.get("/v1/merchant/ai/briefing", headers=headers)
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert provider.calls == 0
+    assert data["scope"] == "merchant"
+    assert data["first_name"] == "Neema"
+    assert data["time_of_day"] in ("morning", "afternoon", "evening")
+    cards = data["cards"]
+    assert cards["revenue_today"] == [{"currency": "TZS", "amount": "20000.00"}]
+    assert (cards["successful_payments_today"], cards["failed_payments_today"], cards["pending_payments_today"]) == (2, 1, 1)
+    assert {"code": "failed_payments_today", "count": 1} in data["attention"]
+    assert {"code": "pending_payments_today", "count": 1} in data["attention"]
+    assert data["official_network_status_connected"] is False
+    assert data["usage"] == {"used": 0, "limit": 100}
+    text = json.dumps(data)
+    assert "77777" not in text and other not in text and PHONE_STORED not in text
+
+
+def test_briefing_works_while_the_ai_is_not_configured(fake_client, named):
+    _, headers = _member(fake_client)
+    data = client.get("/v1/merchant/ai/briefing", headers=headers).json()["data"]
+    assert data["ai_enabled"] is False
+    assert data["attention"] == []
+    assert data["cards"]["revenue_today"] == [{"currency": "TZS", "amount": "0.00"}]
+
+
+def test_briefing_needs_a_role_that_can_see_transactions(fake_client, named):
+    _, dev_headers = _member(fake_client, role="DEVELOPER")
+    assert client.get("/v1/merchant/ai/briefing", headers=dev_headers).status_code == 403
+
+
+def test_admin_briefing_is_aggregate_and_needs_mfa(fake_client, monkeypatch, named):
+    merchant_id = create_merchant(fake_client)["id"]
+    _today_payment(fake_client, merchant_id, "successful", "3000.00")
+    _today_payment(fake_client, merchant_id, "failed")
+    admin_id = uuid.uuid4()
+    make_super_admin(fake_client, admin_id)
+    monkeypatch.setenv("REQUIRE_SUPER_ADMIN_MFA", "true")
+    get_settings.cache_clear()
+    assert client.get("/v1/admin/ai/briefing", headers=auth_headers(admin_id, aal="aal1")).status_code == 403
+    _, merchant_headers = _member(fake_client)
+    assert client.get("/v1/admin/ai/briefing", headers=merchant_headers).status_code == 403
+
+    response = client.get("/v1/admin/ai/briefing", headers=auth_headers(admin_id, aal="aal2"))
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["scope"] == "super_admin"
+    assert data["cards"]["collections_today"] == [{"currency": "TZS", "amount": "3000.00"}]
+    assert data["cards"]["failed_payments_today"] == 1
+    assert data["cards"]["platform_health"] in ("operational", "partly_unknown", "attention")
+    text = json.dumps(data)
+    assert merchant_id not in text and PHONE_STORED not in text
+
+
+def test_chat_reports_usage_and_refusals_do_not_count(fake_client, monkeypatch):
+    _, headers = _member(fake_client)
+    _use(monkeypatch, ScriptedProvider())
+    data = _ask("Was the payment from yesterday successful?", headers).json()["data"]
+    assert data["usage"] == {"used": 1, "limit": 100}
+    data = _ask("Approve my withdrawal", headers).json()["data"]
+    assert data["status"] == "refused"
+    assert data["usage"] == {"used": 1, "limit": 100}
+    data = _ask("Is anything pending today?", headers).json()["data"]
+    assert data["usage"]["used"] == 2
+
+
+def test_daily_allowance_is_enforced_per_user(fake_client, monkeypatch):
+    monkeypatch.setenv("AI_DAILY_MESSAGES_PER_USER", "2")
+    get_settings.cache_clear()
+    _, headers = _member(fake_client)
+    _, other_headers = _member(fake_client)
+    provider = _use(monkeypatch, ScriptedProvider())
+    assert _ask("Was it paid?", headers).status_code == 200
+    assert _ask("Was it paid?", headers).status_code == 200
+    blocked = _ask("Was it paid?", headers)
+    assert blocked.status_code == 429
+    assert "midnight" in blocked.text
+    assert provider.calls == 2
+    # Another user's allowance is untouched.
+    assert _ask("Was it paid?", other_headers).status_code == 200
+
+
+def test_yesterdays_questions_do_not_count_today(fake_client, monkeypatch):
+    _, headers = _member(fake_client)
+    _use(monkeypatch, ScriptedProvider())
+    _ask("Was it paid?", headers)
+    for row in _audit_rows(fake_client):
+        row["created_at"] = (NOW - timedelta(days=2)).isoformat()
+    assert ai_usage.counts_toward_allowance({"status": "answered"})
+    data = _ask("Was it paid?", headers).json()["data"]
+    assert data["usage"]["used"] == 1
+
+
+def test_list_payments_is_one_day_own_business_masked_and_capped(fake_client, monkeypatch):
+    merchant_id, headers = _member(fake_client)
+    other = create_merchant(fake_client)["id"]
+    for i in range(12):
+        _today_payment(fake_client, merchant_id, "failed", minutes_ago=i + 1)
+    _today_payment(fake_client, merchant_id, "successful")
+    _today_payment(fake_client, merchant_id, "failed", minutes_ago=60 * 24 * 2)  # another day
+    _today_payment(fake_client, other, "failed")
+    provider = _use(monkeypatch, ScriptedProvider([("list_payments", {"status": "failed"})]))
+
+    _ask("Show today's failed payments", headers)
+
+    result = provider.tool_outputs()[0]
+    assert "error" not in result and "match_count" in result, result
+    assert result["match_count"] == 12
+    assert result["shown"] == 10
+    assert "Transactions page" in result["more_note"]
+    assert {p["status_category"] for p in result["payments"]} == {"failed"}
+    sent = json.dumps(provider.sent)
+    assert other not in sent
+    for form in PHONE_DIGIT_FORMS:
+        assert form not in sent
+    assert all(p["customer_phone_masked"].endswith("456") for p in result["payments"])
+
+
+def test_list_payments_refuses_old_dates_and_big_limits(fake_client, monkeypatch):
+    merchant_id, headers = _member(fake_client)
+    old = (NOW - timedelta(days=90)).date().isoformat()
+    provider = _use(monkeypatch, ScriptedProvider([("list_payments", {"date": old}), ("list_payments", {"limit": 500})]))
+    _ask("Show payments", headers)
+    outputs = [json.loads(i["output"]) for s_ in provider.sent for i in s_["items"] if i.get("type") == "function_call_output"]
+    assert outputs[0]["error"] == "date_range_too_long"
+    assert outputs[-1]["error"] == "invalid_arguments"
+    assert merchant_id not in json.dumps(provider.sent)
+
+
+def test_daily_summary_and_platform_activity_are_scoped(fake_client, monkeypatch):
+    merchant_id, headers = _member(fake_client)
+    other = create_merchant(fake_client)["id"]
+    _today_payment(fake_client, merchant_id, "successful", "2500.00")
+    _today_payment(fake_client, other, "successful", "9000.00")
+    provider = _use(monkeypatch, ScriptedProvider([("get_daily_summary", {}), ("get_platform_activity", {})]))
+    _ask("Summarise today", headers)
+    outputs = [json.loads(i["output"]) for s_ in provider.sent for i in s_["items"] if i.get("type") == "function_call_output"]
+    assert outputs[0]["revenue"] == [{"currency": "TZS", "amount": "2500.00"}]
+    assert outputs[0]["successful"] == 1
+    assert outputs[-1]["error"] == "tool_not_permitted"  # platform-wide figures are Super Admin only
+
+    admin_id = uuid.uuid4()
+    make_super_admin(fake_client, admin_id)
+    provider = _use(monkeypatch, ScriptedProvider([("get_platform_activity", {}), ("list_payments", {})]))
+    _ask("How was today?", auth_headers(admin_id), path="/v1/admin/ai/chat")
+    outputs = [json.loads(i["output"]) for s_ in provider.sent for i in s_["items"] if i.get("type") == "function_call_output"]
+    assert outputs[0]["revenue"] == [{"currency": "TZS", "amount": "11500.00"}]
+    assert outputs[-1]["error"] == "tool_not_permitted"
+
+
+def test_ten_listed_payments_fit_the_tool_output_cap(fake_client, monkeypatch):
+    merchant_id, headers = _member(fake_client)
+    for i in range(10):
+        _today_payment(
+            fake_client, merchant_id, "failed", minutes_ago=i + 1,
+            merchant_reference=f"ORDER-LONG-REFERENCE-{i:04d}-ABCDEFGH", failure_reason_code="insufficient_balance",
+        )
+    provider = _use(monkeypatch, ScriptedProvider([("list_payments", {})]))
+    _ask_in("Nionyeshe malipo ya leo", headers, "sw")
+    result = provider.tool_outputs()[0]
+    assert "partial" not in result and result["shown"] == 10
+    assert result["status_meanings"] == {"failed": STATUS_MEANINGS["sw"]["failed"]}
+    assert all(p["status_label"] == "Imeshindikana" for p in result["payments"])
