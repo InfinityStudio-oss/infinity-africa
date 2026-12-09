@@ -102,6 +102,9 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
       // The route is unchanged.
       { label: "Onboarding & Compliance", href: "/super-admin/onboarding", icon: "assignment_ind" },
       { label: "Risk Monitoring", href: "/super-admin/risk-monitoring", icon: "gpp_maybe" },
+      // Human review of who has configured a webhook. Redacted endpoint,
+      // database only - see app/routers/admin_webhook_endpoints.py.
+      { label: "Webhook Endpoint Review", href: "/super-admin/webhook-endpoints", icon: "fact_check" },
       { label: "Audit Logs", href: "/super-admin/audit-logs", icon: "history" },
     ],
   },

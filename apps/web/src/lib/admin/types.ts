@@ -1054,3 +1054,44 @@ export interface AdminProviderHealth {
   detail: string;
   checked_at: string;
 }
+
+// --- Webhook endpoint review (Super Admin) ------------------------------
+
+export type WebhookReviewState =
+  | "unreviewed"
+  | "legitimate_confirmed"
+  | "needs_more_information"
+  | "escalated";
+
+/** What the API is willing to say about a merchant's webhook endpoint.
+ * Deliberately has no field for the full URL: `endpoint_display` is
+ * scheme + host + redacted path, and the booleans say what was removed. */
+export interface AdminWebhookEndpointView {
+  configured: boolean;
+  endpoint_display: string | null;
+  scheme: string | null;
+  host: string | null;
+  path: string | null;
+  had_credentials: boolean;
+  had_query: boolean;
+  had_fragment: boolean;
+  redacted_segments: number;
+  unparseable: boolean;
+  has_signing_secret: boolean;
+  updated_at: string | null;
+}
+
+export interface AdminWebhookEndpointRow {
+  merchant_id: string;
+  merchant_code: string | null;
+  business_name: string;
+  account_status: string | null;
+  kyc_status: string | null;
+  endpoint: AdminWebhookEndpointView;
+  last_delivery: { status: string | null; response_code: number | null; at: string | null } | null;
+  review_state: WebhookReviewState;
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+}

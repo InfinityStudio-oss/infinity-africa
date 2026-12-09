@@ -89,6 +89,7 @@ describe("AdminSidebar grouping", () => {
       Invoices: "/super-admin/invoices",
       "Onboarding & Compliance": "/super-admin/onboarding",
       "Risk Monitoring": "/super-admin/risk-monitoring",
+      "Webhook Endpoint Review": "/super-admin/webhook-endpoints",
       "Audit Logs": "/super-admin/audit-logs",
       "API Keys": "/super-admin/api-keys",
       "Webhooks & Reconciliation": "/super-admin/webhooks",

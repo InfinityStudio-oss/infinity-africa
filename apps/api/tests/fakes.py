@@ -805,6 +805,8 @@ class _FakeRpcCall:
             return self._client._update_withdrawal_automation_policy(self._params)
         if self._fn_name == "finalize_payout":
             return self._client._finalize_payout(self._params)
+        if self._fn_name == "admin_list_webhook_endpoints":
+            return self._client._admin_list_webhook_endpoints(self._params)
         raise NotImplementedError(self._fn_name)
 
 
@@ -1093,6 +1095,71 @@ class FakeSupabaseClient:
 
     def rpc(self, fn_name: str, params: dict | None = None) -> _FakeRpcCall:
         return _FakeRpcCall(self, fn_name, params or {})
+
+    def _admin_list_webhook_endpoints(self, params: dict) -> _Result:
+        """Mirror of public.admin_list_webhook_endpoints.
+
+        Source: supabase/migrations/20261209100000_merchant_webhook_endpoint_review.sql.
+        Kept in step with the SQL clause by clause - left join of reviews
+        (no row = 'unreviewed'), configured = non-blank webhook_url,
+        search by business name / merchant code (case-insensitive,
+        wildcards literal) or exact id, ordered by name then id, limit
+        clamped to 1..100, and only the newest delivery's status, code and
+        time (never payload or target_url).
+        """
+        term = (params.get("p_search") or "").strip()
+        state = params.get("p_review_state")
+        configured = params.get("p_configured")
+        limit = min(max(int(params.get("p_limit") or 20), 1), 100)
+        offset = max(int(params.get("p_offset") or 0), 0)
+
+        reviews = {str(r["merchant_id"]): r for r in self.table("merchant_webhook_reviews")._table.rows}
+        events = self.table("webhook_events")._table.rows
+
+        matched = []
+        for m in self.table("merchants")._table.rows:
+            review = reviews.get(str(m["id"]))
+            review_state = (review or {}).get("review_state") or "unreviewed"
+            is_configured = bool((m.get("webhook_url") or "").strip())
+            if configured is not None and is_configured != configured:
+                continue
+            if state is not None and review_state != state:
+                continue
+            if term:
+                needle = term.lower()
+                name = (m.get("business_name") or "").lower()
+                code = (m.get("merchant_code") or "").lower()
+                if needle not in name and needle not in code and str(m["id"]) != needle:
+                    continue
+            matched.append((m, review, review_state))
+
+        matched.sort(key=lambda item: (item[0].get("business_name") or "", str(item[0]["id"])))
+        total = len(matched)
+        rows = []
+        for m, review, review_state in matched[offset : offset + limit]:
+            mine = [e for e in events if str(e.get("merchant_id")) == str(m["id"])]
+            latest = max(mine, key=lambda e: e.get("created_at") or "", default=None)
+            rows.append(
+                {
+                    "merchant_id": str(m["id"]),
+                    "merchant_code": m.get("merchant_code"),
+                    "business_name": m.get("business_name"),
+                    "account_status": m.get("status"),
+                    "kyc_status": m.get("kyc_status"),
+                    "webhook_url": m.get("webhook_url"),
+                    "webhook_url_updated_at": m.get("webhook_url_updated_at"),
+                    "has_signing_secret": m.get("webhook_secret_encrypted") is not None,
+                    "review_state": review_state,
+                    "review_note": (review or {}).get("note"),
+                    "reviewed_by": (review or {}).get("reviewed_by"),
+                    "reviewed_at": (review or {}).get("reviewed_at"),
+                    "last_delivery_status": (latest or {}).get("status"),
+                    "last_delivery_response_code": (latest or {}).get("response_status_code"),
+                    "last_delivery_at": (latest or {}).get("created_at"),
+                    "total_count": total,
+                }
+            )
+        return _Result(rows)
 
     def _update_withdrawal_automation_policy(self, params: dict) -> _Result:
         """Mirrors supabase/migrations/20261031040000.

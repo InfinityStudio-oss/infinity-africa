@@ -38,6 +38,7 @@ import {
   retryAdminSmsMessage,
   sendAdminSmsCampaign,
   updateAdminSmsCampaign,
+  updateAdminWebhookEndpointReview,
   reinstateMerchantApiAccess,
   rejectDocumentRequest,
   rejectIpAllowlistEntry,
@@ -59,7 +60,12 @@ import {
   type CollectionPricingRuleInput,
   type PricingRuleInput,
 } from "./live-api";
-import { EMPTY_POLICY_STATE, type MerchantAccountStatus, type PolicyActionState } from "./types";
+import {
+  EMPTY_POLICY_STATE,
+  type MerchantAccountStatus,
+  type PolicyActionState,
+  type WebhookReviewState,
+} from "./types";
 
 export interface MerchantActionState {
   error: string | null;
@@ -912,4 +918,47 @@ export async function dismissPayoutRequestAction(
   reason: string,
 ): Promise<PayoutActionState> {
   return runPayoutAction(() => dismissAdminPayoutRequest(merchantId, { version, reason }));
+}
+
+// --- Webhook endpoint review -------------------------------------------
+
+export interface WebhookReviewActionState {
+  error: string | null;
+  ok: boolean;
+}
+
+const WEBHOOK_REVIEW_STATES = new Set([
+  "unreviewed",
+  "legitimate_confirmed",
+  "needs_more_information",
+  "escalated",
+]);
+
+/** Records a Super Admin's review decision and private note. Changes
+ * nothing about the merchant or their webhook - the backend only writes
+ * the review record and its audit rows. The API re-checks the Super Admin
+ * role and MFA on this call; nothing here is trusted for that. */
+export async function saveWebhookEndpointReviewAction(
+  merchantId: string,
+  _prev: WebhookReviewActionState | null,
+  formData: FormData,
+): Promise<WebhookReviewActionState> {
+  const state = String(formData.get("review_state") ?? "");
+  const note = String(formData.get("note") ?? "");
+  if (!WEBHOOK_REVIEW_STATES.has(state)) {
+    return { error: "Choose a review state.", ok: false };
+  }
+  if (note.length > 2000) {
+    return { error: "Keep the note under 2,000 characters.", ok: false };
+  }
+  try {
+    await updateAdminWebhookEndpointReview(merchantId, {
+      review_state: state as WebhookReviewState,
+      note: note.trim() ? note : null,
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Couldn't save the review. Try again.", ok: false };
+  }
+  revalidatePath("/super-admin/webhook-endpoints");
+  return { error: null, ok: true };
 }

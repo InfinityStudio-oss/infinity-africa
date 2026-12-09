@@ -161,6 +161,10 @@ def test_the_deny_all_tables_are_the_expected_set(check):
         # their own payout ceiling.
         "merchant_payout_settings",
         "merchant_referrals",
+        # Added 2026-12-09 with Super Admin webhook endpoint review.
+        # Deny-all is right: it holds private Super Admin notes, and is
+        # read and written only by require_super_admin endpoints.
+        "merchant_webhook_reviews",
         "merchant_withdrawal_otp_challenges",
         # Added 2026-12-05 with payment recovery references. Deny-all
         # because the primary key here is what makes every reference
