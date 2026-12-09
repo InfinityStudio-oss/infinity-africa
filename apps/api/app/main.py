@@ -37,6 +37,7 @@ from app.routers import (
     developer_docs,
     disbursements,
     health,
+    infinity_ai,
     invoices,
     merchant_portal,
     merchant_webhooks,
@@ -594,6 +595,8 @@ app.include_router(admin_pricing.router, prefix="/v1")
 app.include_router(admin_collection_pricing.router, prefix="/v1")
 app.include_router(admin_diagnostics.router, prefix="/v1")
 app.include_router(admin_webhook_endpoints.router, prefix="/v1")
+app.include_router(infinity_ai.merchant_router, prefix="/v1")
+app.include_router(infinity_ai.admin_router, prefix="/v1")
 app.include_router(public_disputes.router, prefix="/v1")
 app.include_router(payment_links.router, prefix="/v1")
 app.include_router(payment_links.public_router)  # /public/payment-links — no /v1 prefix

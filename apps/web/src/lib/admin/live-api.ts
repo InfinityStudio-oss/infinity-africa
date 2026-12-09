@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { AiChatMessage, AiChatReply } from "@/lib/ai/types";
 import { darEsSalaamDayBounds, dayInDarEsSalaam, recentDays } from "@/lib/dates";
 import { getAccessToken } from "@/lib/supabase/session";
 
@@ -51,6 +52,7 @@ import type {
   AdminSmsOverview,
   AdminSmsPreview,
   AdminSmsSettings,
+  AdminPlatformHealth,
 } from "./types";
 
 /**
@@ -1315,4 +1317,16 @@ export async function updateAdminWebhookEndpointReview(
   input: { review_state?: WebhookReviewState; note?: string | null },
 ): Promise<void> {
   await apiWrite(`/v1/admin/webhook-endpoints/${encodeURIComponent(merchantId)}/review`, "PUT", input);
+}
+
+// --- Platform health & Infinity AI (read-only) ----------------------------
+
+export async function getAdminPlatformHealth(): Promise<AdminPlatformHealth | null> {
+  return apiGet<AdminPlatformHealth>("/v1/admin/platform-health");
+}
+
+/** Advisory, aggregate-only questions. The API re-checks the Super Admin
+ * role and MFA, and the assistant has no tool that changes anything. */
+export async function askAdminInfinityAi(messages: AiChatMessage[]): Promise<AiChatReply> {
+  return apiWrite<AiChatReply>("/v1/admin/ai/chat", "POST", { messages });
 }

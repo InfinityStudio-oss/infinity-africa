@@ -148,3 +148,25 @@ def reset_outbound_guard() -> None:
     exhausted window would otherwise leak into the next."""
     global _guard
     _guard = _OutboundGuard()
+
+
+def breaker_snapshot() -> dict[str, object]:
+    """The circuit breaker's state, for health reporting. Strictly a read.
+
+    _breaker_is_open() is not used here because it is not a pure read: once
+    the cooldown has passed it CLOSES the breaker. A health page must never
+    change how payments behave, so this reads the fields and works out the
+    same answer without touching them.
+
+    In-memory and per process: it describes this API replica only.
+    """
+    settings = get_settings()
+    opened_at = _guard._opened_at
+    is_open = opened_at is not None and (
+        time.monotonic() - opened_at < settings.selcom_circuit_breaker_cooldown_seconds
+    )
+    return {
+        "state": "open" if is_open else "closed",
+        "consecutive_failures": _guard._consecutive_failures,
+        "failure_threshold": settings.selcom_circuit_breaker_failure_threshold,
+    }

@@ -78,6 +78,7 @@ describe("AdminSidebar grouping", () => {
 
     const byLabel: Record<string, string> = {
       Dashboard: "/super-admin",
+      "Platform Health": "/super-admin/platform-health",
       Businesses: "/super-admin/merchants",
       "Business Users": "/super-admin/merchant-users",
       Customers: "/super-admin/customers",
