@@ -120,9 +120,10 @@ def test_list_admin_audit_logs_actor_null_for_system_actions(fake_client):
 
 
 def test_admin_can_view_but_never_the_secret_of_a_merchants_webhook_config(fake_client):
+    full_url = "https://user:pa55word@merchant.example.com/webhooks/AbC123xYz789Q?token=leakme#frag"
     merchant = create_merchant(
         fake_client,
-        webhook_url="https://merchant.example.com/webhooks",
+        webhook_url=full_url,
         webhook_secret_encrypted=encrypt_secret("super-secret-value"),
         webhook_subscribed_events=["collection.successful"],
     )
@@ -131,7 +132,14 @@ def test_admin_can_view_but_never_the_secret_of_a_merchants_webhook_config(fake_
     response = client.get(f"/v1/admin/merchants/{merchant['id']}/webhook-config", headers=headers)
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["webhook_url"] == "https://merchant.example.com/webhooks"
+    # Super Admins get the redacted endpoint, never the stored URL.
+    assert "webhook_url" not in data
+    assert data["endpoint"]["host"] == "merchant.example.com"
+    assert data["endpoint"]["scheme"] == "https"
+    assert data["endpoint"]["had_credentials"] is True
+    assert data["endpoint"]["had_query"] is True
+    for leaked in (full_url, "pa55word", "leakme", "#frag", "AbC123xYz789Q"):
+        assert leaked not in response.text
     assert data["subscribed_events"] == ["collection.successful"]
     assert data["has_secret"] is True
     assert "super-secret-value" not in response.text

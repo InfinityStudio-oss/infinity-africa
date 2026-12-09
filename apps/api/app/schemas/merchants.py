@@ -41,6 +41,10 @@ class MerchantResponse(BaseModel):
     status: str
     kyc_status: str
     api_access_suspended: bool = False
+    # The full URL, for the merchant's own members only. Null when a
+    # Super Admin reads another business's record; they get
+    # webhook_endpoint_display instead (scheme + host + redacted path).
     webhook_url: str | None = None
+    webhook_endpoint_display: str | None = None
     created_at: datetime
     updated_at: datetime

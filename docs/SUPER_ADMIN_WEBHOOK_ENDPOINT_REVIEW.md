@@ -84,9 +84,17 @@ The endpoint is plain text, not a link. **Do not visit, ping or test a
 merchant's endpoint** as part of a review. The page never contacts it, and
 neither should you without a separate, approved reason.
 
-The full URL is still visible to Super Admins on the existing business
-detail webhook panel (`GET /v1/admin/merchants/{id}/webhook-config`). This
-page does not change that panel.
+No Super Admin API returns a merchant's full webhook URL. The other
+Super Admin reads return the same redacted form as this page:
+
+- `GET /v1/admin/merchants/{id}/webhook-config` returns an `endpoint`
+  object with no `webhook_url`.
+- `GET /v1/merchants`, `POST /v1/merchants` and, for a Super Admin who is
+  not a member of that business, `GET /v1/merchants/{id}` return
+  `webhook_url: null` and `webhook_endpoint_display` instead.
+
+A merchant's own team still sees their full URL in the merchant portal,
+so they can check what they configured.
 
 ## Notes are private
 
