@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 
-from app.auth import require_role, require_super_admin
+from app.auth import get_merchant_membership, require_role, require_super_admin
 from app.core.errors import NotFoundError, ValidationAPIError
 from app.core.pagination import PaginationParams, build_page_meta, pagination_params
 from app.core.url_safety import validate_outbound_url
@@ -20,6 +20,7 @@ from app.schemas.merchants import (
 from app.services.audit import write_audit_log
 from app.services.crud import get_by_id, insert_row, update_row
 from app.services.merchant_code import generate_merchant_code
+from app.services.webhook_endpoint_review import merchant_row_for_admin
 
 router = APIRouter(prefix="/merchants", tags=["merchants"])
 
@@ -45,7 +46,7 @@ def create_merchant(
         resource_id=uuid.UUID(row["id"]),
     )
 
-    return APIResponse(data=MerchantResponse(**row))
+    return APIResponse(data=MerchantResponse(**merchant_row_for_admin(row)))
 
 
 @router.get("", response_model=APIResponse[list[MerchantResponse]])
@@ -62,20 +63,26 @@ def list_merchants(
         .execute()
     )
 
-    data = [MerchantResponse(**row) for row in (result.data or [])]
+    # Super Admin only: never the full webhook URL, see merchant_row_for_admin.
+    data = [MerchantResponse(**merchant_row_for_admin(row)) for row in (result.data or [])]
     return APIResponse(data=data, meta=build_page_meta(pagination, result.count or 0))
 
 
 @router.get("/{merchant_id}", response_model=APIResponse[MerchantResponse])
 def get_merchant(
     merchant_id: uuid.UUID,
-    _actor: Annotated[AuthenticatedUser, Depends(require_role(*MERCHANT_ROLES))],
+    actor: Annotated[AuthenticatedUser, Depends(require_role(*MERCHANT_ROLES))],
 ):
     client = get_supabase_admin()
     row = get_by_id(client, "merchants", merchant_id)
     if not row:
         raise NotFoundError("Merchant not found")
 
+    # require_role let this caller in either as a member of the business or
+    # as a Super Admin. Members keep their own full webhook URL; anyone
+    # reading it as a Super Admin gets the redacted form.
+    if get_merchant_membership(merchant_id, actor) is None:
+        row = merchant_row_for_admin(row)
     return APIResponse(data=MerchantResponse(**row))
 
 

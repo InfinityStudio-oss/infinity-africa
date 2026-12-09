@@ -54,7 +54,7 @@ class ReviewUnavailableError(APIError):
     code = "webhook_review_unavailable"
 
 
-def _endpoint_view(row: dict) -> WebhookEndpointView:
+def endpoint_view(row: dict) -> WebhookEndpointView:
     sanitized = sanitize_webhook_url(row.get("webhook_url"))
     common = {
         "has_signing_secret": bool(row.get("has_signing_secret")),
@@ -77,6 +77,17 @@ def _endpoint_view(row: dict) -> WebhookEndpointView:
     )
 
 
+def merchant_row_for_admin(row: dict) -> dict:
+    """A merchant row as a Super Admin may see it: the full webhook URL
+    removed, a redacted display in its place. For responses built from the
+    raw row (MerchantResponse); the merchant's own members keep the URL."""
+    shown = dict(row)
+    sanitized = sanitize_webhook_url(row.get("webhook_url"))
+    shown["webhook_url"] = None
+    shown["webhook_endpoint_display"] = sanitized.display if sanitized else None
+    return shown
+
+
 def to_review_row(row: dict, reviewer_names: dict[str, str | None]) -> WebhookEndpointReviewRow:
     last_delivery = None
     if row.get("last_delivery_status") or row.get("last_delivery_at"):
@@ -92,7 +103,7 @@ def to_review_row(row: dict, reviewer_names: dict[str, str | None]) -> WebhookEn
         business_name=row.get("business_name") or "",
         account_status=row.get("account_status"),
         kyc_status=row.get("kyc_status"),
-        endpoint=_endpoint_view(row),
+        endpoint=endpoint_view(row),
         last_delivery=last_delivery,
         review_state=row.get("review_state") or "unreviewed",
         review_note=row.get("review_note"),

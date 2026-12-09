@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.webhook_config import LastWebhookDelivery
+
 ReviewState = Literal["unreviewed", "legitimate_confirmed", "needs_more_information", "escalated"]
 
 REVIEW_STATES: tuple[str, ...] = (
@@ -85,3 +87,14 @@ class WebhookEndpointReviewState(BaseModel):
     review_note: str | None = None
     reviewed_by: uuid.UUID | None = None
     reviewed_at: datetime | None = None
+
+
+class AdminWebhookConfigResponse(BaseModel):
+    """GET /v1/admin/merchants/{id}/webhook-config. The merchant's own
+    WebhookConfigResponse minus the full URL: a Super Admin gets the same
+    redacted endpoint as the review screen."""
+
+    endpoint: WebhookEndpointView
+    subscribed_events: list[str] | None
+    has_secret: bool
+    last_delivery: LastWebhookDelivery | None = None

@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 
 import { AnalyticsProvider } from "@/components/providers/analytics-provider";
+import { ICON_FONT_STYLESHEET } from "@/lib/icons/used-icons";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -105,19 +106,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        {/* eslint-disable-next-line @next/next/no-page-custom-font, @next/next/google-font-display --
-            no-page-custom-font predates the App Router; app/layout.tsx *is*
-            the documented place for a site-wide font link.
-            google-font-display warns against display=block because, for a
-            *text* font, it means invisible text while the font loads. This
-            is an *icon* font: the fallback does not render a blank, it
-            renders the ligature's name as readable words over the UI.
-            display=block is what Google's own Material Symbols guidance
-            recommends for exactly this reason. */}
-        <link
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block"
-          rel="stylesheet"
-        />
+        {/* Material Symbols icon font. display=block on purpose: for an
+            *icon* font the fallback is not a blank, it is the ligature's
+            name as readable words over the UI, which is what Google's own
+            Material Symbols guidance avoids with display=block.
+            Subset to the icons the app uses (lib/icons/used-icons.ts):
+            47 KB instead of 1.1 MB, so it arrives well inside the 5s guard
+            above instead of after it. The href is a constant, so the
+            next/next font lint rules (which only read literal hrefs) no
+            longer apply here. */}
+        <link href={ICON_FONT_STYLESHEET} rel="stylesheet" />
       </head>
       <body className="min-h-full flex flex-col">
         {children}

@@ -67,7 +67,7 @@ from app.schemas.merchant_notifications import (
 )
 from app.schemas.pay_by_link import PayByLinkResponse
 from app.schemas.transactions import PaymentTrackingResponse
-from app.schemas.webhook_config import WebhookConfigResponse
+from app.schemas.webhook_endpoint_review import AdminWebhookConfigResponse
 from app.services.admin_customers import list_admin_customers, summarise_admin_customers
 from app.services.admin_directory import (
     batch_api_key_prefixes,
@@ -111,6 +111,7 @@ from app.services.pay_by_link import get_own_pay_link
 from app.services.payment_links import build_public_url
 from app.services.payment_tracking import build_payment_tracking
 from app.services.phone_search import canonical_or_suffix, collection_ids_for_phone
+from app.services.webhook_endpoint_review import endpoint_view
 from app.services.webhook_status import admin_batch_collection_webhook_status
 from app.services.webhooks import last_webhook_delivery
 
@@ -760,21 +761,28 @@ def admin_customers_summary_route(
     )
 
 
-@router.get("/merchants/{merchant_id}/webhook-config", response_model=APIResponse[WebhookConfigResponse])
+@router.get("/merchants/{merchant_id}/webhook-config", response_model=APIResponse[AdminWebhookConfigResponse])
 def get_admin_merchant_webhook_config(
     merchant_id: uuid.UUID,
     _admin: Annotated[AuthenticatedUser, Depends(require_super_admin)],
 ):
-    """Read-only Super Admin view of a merchant's webhook config — same
-    shape as the merchant's own GET /v1/merchant/webhook-config, still
-    never exposing the actual signing secret (has_secret is a bool)."""
+    """Read-only Super Admin view of a merchant's webhook config.
+
+    Never the full URL and never the signing secret. The endpoint is the
+    same redacted form the Webhook Endpoint Review screen shows (scheme +
+    host + redacted path, see app/core/webhook_url_display.py): a webhook
+    URL is configuration that routinely carries credentials and tokens,
+    and nothing a Super Admin does needs it whole. The merchant's own
+    GET /v1/merchant/webhook-config still returns it to them."""
     client = get_supabase_admin()
     merchant = get_by_id(client, "merchants", merchant_id)
     if not merchant:
         raise NotFoundError("Merchant not found")
     return APIResponse(
-        data=WebhookConfigResponse(
-            webhook_url=merchant.get("webhook_url"),
+        data=AdminWebhookConfigResponse(
+            endpoint=endpoint_view(
+                {**merchant, "has_signing_secret": bool(merchant.get("webhook_secret_encrypted"))}
+            ),
             subscribed_events=merchant.get("webhook_subscribed_events"),
             has_secret=bool(merchant.get("webhook_secret_encrypted")),
             last_delivery=last_webhook_delivery(client, merchant_id),
