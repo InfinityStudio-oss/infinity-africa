@@ -24,7 +24,7 @@ export function AdminInfinityAiButton() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Ask InfinityPay AI"
-        className="flex items-center gap-2 rounded-lg bg-primary-container px-3 py-2 text-sm font-medium text-on-primary transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className="flex items-center gap-2 btn-brand rounded-lg px-3 py-2 text-sm font-medium shadow-sm transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
         <Icon name="auto_awesome" className="text-[20px]" />
         <span className="hidden xl:inline">Ask InfinityPay AI</span>
