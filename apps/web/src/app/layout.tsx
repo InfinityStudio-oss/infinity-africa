@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 
 import { AnalyticsProvider } from "@/components/providers/analytics-provider";
+import { ICON_FONT_STYLESHEET } from "@/lib/icons/used-icons";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -113,9 +114,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             is an *icon* font: the fallback does not render a blank, it
             renders the ligature's name as readable words over the UI.
             display=block is what Google's own Material Symbols guidance
-            recommends for exactly this reason. */}
+            recommends for exactly this reason.
+            Subset to the icons the app uses (lib/icons/used-icons.ts):
+            47 KB instead of 1.1 MB, so it arrives well inside the 5s guard
+            above instead of after it. */}
         <link
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block"
+          href={ICON_FONT_STYLESHEET}
           rel="stylesheet"
         />
       </head>
