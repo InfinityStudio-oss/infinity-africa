@@ -6,6 +6,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
 }));
 
+const askAdminInfinityAiAction = vi.fn();
+vi.mock("@/lib/admin/live-actions", () => ({
+  askAdminInfinityAiAction: (...args: unknown[]) => askAdminInfinityAiAction(...args),
+}));
+
 vi.mock("@/lib/supabase/logout", () => ({
   adminLogout: vi.fn(),
 }));
@@ -93,5 +98,16 @@ describe("AdminTopbar", () => {
       const input = screen.getByRole("searchbox", { name: /search businesses/i });
       expect(input.getAttribute("placeholder")).not.toMatch(/transactions|invoices/i);
     });
+  });
+
+  it("opens the advisory InfinityPay AI panel from the header", async () => {
+    const { AdminTopbar } = await import("./topbar");
+    render(<AdminTopbar onOpenSidebar={() => {}} />);
+    const trigger = screen.getByRole("button", { name: "Ask InfinityPay AI" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: /Ask InfinityPay AI/i });
+    expect(within(dialog).getByText(/Nothing here changes routing, payments or merchants/)).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(trigger).toHaveFocus();
   });
 });

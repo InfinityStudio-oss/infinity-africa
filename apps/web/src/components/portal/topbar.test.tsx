@@ -21,8 +21,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
 }));
 
+const askInfinityAi = vi.fn();
 vi.mock("@/lib/portal/api", () => ({
   getMyMembership: vi.fn().mockResolvedValue(membership),
+  askInfinityAi: (...args: unknown[]) => askInfinityAi(...args),
+  getMerchantPlatformStatus: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/lib/supabase/logout", () => ({
@@ -58,11 +61,37 @@ describe("Topbar", () => {
     expect(screen.queryByLabelText("Notifications")).not.toBeInTheDocument();
   });
 
-  it("links New Payment Link to a real route instead of a dead button", async () => {
+  it("replaces the header's Pay by Link shortcut with Ask InfinityPay AI", async () => {
     const { Topbar } = await import("./topbar");
     render(<Topbar onOpenSidebar={() => {}} />);
 
-    expect(screen.getByRole("link", { name: /New Pay by Link/i })).toHaveAttribute("href", "/dashboard/pay-by-link");
+    expect(screen.queryByRole("link", { name: /Pay by Link/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Quick Pay by Link|New Pay by Link/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask InfinityPay AI" })).toHaveAttribute("aria-haspopup", "dialog");
+  });
+
+  it("opens the InfinityPay AI panel from the header and returns focus when it closes", async () => {
+    const { Topbar } = await import("./topbar");
+    render(<Topbar onOpenSidebar={() => {}} />);
+
+    const trigger = screen.getByRole("button", { name: "Ask InfinityPay AI" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: /Ask InfinityPay AI/i });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(within(dialog).getByLabelText("Your question")).toHaveFocus();
+    expect(within(dialog).getByText(/can make mistakes/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("keeps Pay by Link available in the sidebar", async () => {
+    const { PORTAL_NAV_GROUPS } = await import("./nav-items");
+    const hrefs = PORTAL_NAV_GROUPS.flatMap((group) => group.items.map((item) => item.href));
+    expect(hrefs).toContain("/dashboard/pay-by-link");
   });
 
   it("opens a help popover showing the real support email, instead of a silent mailto link", async () => {

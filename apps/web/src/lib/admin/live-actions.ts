@@ -3,6 +3,14 @@
 import { revalidatePath } from "next/cache";
 
 import {
+  AI_MAX_MESSAGE_CHARS,
+  AI_MAX_MESSAGES,
+  type AiChatMessage,
+  type AiChatReply,
+} from "@/lib/ai/types";
+import { isLanguageChoice, type AiLanguageChoice } from "@/lib/ai/i18n";
+
+import {
   activateCollectionPricingRule,
   addRiskAlertNote,
   approveDocumentRequest,
@@ -57,6 +65,7 @@ import {
   updateRiskAlertStatus,
   updateWithdrawalAutomationPolicy,
   AdminApiError,
+  askAdminInfinityAi,
   type CollectionPricingRuleInput,
   type PricingRuleInput,
 } from "./live-api";
@@ -961,4 +970,23 @@ export async function saveWebhookEndpointReviewAction(
   }
   revalidatePath("/super-admin/webhook-endpoints");
   return { error: null, ok: true };
+}
+
+/** Super Admin InfinityPay AI. Advisory and read-only: the API re-checks the
+ * Super Admin role and MFA, audits the question without its text, and the
+ * assistant's only tool is the aggregate health summary. */
+export async function askAdminInfinityAiAction(
+  messages: AiChatMessage[],
+  language: AiLanguageChoice = "auto",
+): Promise<AiChatReply> {
+  const trimmed = messages
+    .slice(-AI_MAX_MESSAGES)
+    .map((m) => ({ role: m.role, content: String(m.content).slice(0, AI_MAX_MESSAGE_CHARS) }));
+  try {
+    // A server action is callable with any argument: never forward an
+    // unexpected language value, fall back to auto.
+    return await askAdminInfinityAi(trimmed, isLanguageChoice(language) ? language : "auto");
+  } catch (err) {
+    throw new Error(err instanceof Error && err.message ? err.message : "InfinityPay AI couldn't answer just now.");
+  }
 }

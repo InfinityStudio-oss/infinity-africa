@@ -67,7 +67,12 @@ export interface AdminNavSection {
 export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
   {
     heading: "Overview",
-    items: [{ label: "Dashboard", href: "/super-admin", icon: "dashboard" }],
+    items: [
+      { label: "Dashboard", href: "/super-admin", icon: "dashboard" },
+      // Real telemetry with evidence and freshness. The older
+      // /admin/provider-status page shows mock data and is not linked.
+      { label: "Platform Health", href: "/super-admin/platform-health", icon: "monitor_heart" },
+    ],
   },
   {
     heading: "Businesses",

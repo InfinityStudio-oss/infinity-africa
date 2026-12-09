@@ -1095,3 +1095,60 @@ export interface AdminWebhookEndpointRow {
   reviewed_by_name: string | null;
   reviewed_at: string | null;
 }
+
+// --- Platform health (GET /v1/admin/platform-health) ----------------------
+// Aggregates only. Every section carries its own evidence and checked time;
+// "unknown" / "not_configured" / "insufficient_data" mean there is no
+// evidence, never that things are fine.
+
+export interface HealthSection {
+  status: string;
+  evidence?: string;
+  checked_at?: string;
+  [key: string]: unknown;
+}
+
+export interface HealthWorker extends HealthSection {
+  name: string;
+  last_heartbeat_at?: string;
+  heartbeat_age_seconds?: number;
+}
+
+export interface HealthOperator {
+  name: string;
+  status: "operating_normally" | "elevated_failures" | "insufficient_data";
+  attempts: number;
+  finished: number;
+  successful: number;
+  failed_provider_side: number;
+  failed_customer_side: number;
+  failed_other: number;
+  pending: number;
+  provider_failure_rate: number | null;
+}
+
+export interface AdminPlatformHealth {
+  generated_at: string;
+  window_minutes: number;
+  api: HealthSection;
+  database: HealthSection & { latency_ms?: number };
+  workers: HealthWorker[];
+  webhook_delivery: HealthSection & {
+    sample_size?: number;
+    delivered?: number;
+    pending_or_retrying?: number;
+    failed_after_all_attempts?: number;
+  };
+  reconciliation: HealthSection & { unresolved_payments?: number; reconciliation_scheduled?: boolean };
+  providers: HealthSection & {
+    basis: string;
+    official_status: string;
+    official_status_note: string;
+    minimum_sample: number;
+    sample_size?: number;
+    latest_payment_at?: string | null;
+    operators: HealthOperator[];
+    selcom_circuit_breaker?: { state: string; consecutive_failures: number; failure_threshold: number; scope: string };
+  };
+  route_controls: { available: boolean; note: string };
+}

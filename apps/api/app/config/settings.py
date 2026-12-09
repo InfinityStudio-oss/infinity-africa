@@ -900,6 +900,32 @@ class Settings(BaseSettings):
     # to stop the API from booting.
     merchant_community_whatsapp_url: str = ""
 
+    # --- InfinityPay AI (docs/INFINITY_AI.md) ---------------------------------
+    # The read-only assistant in the merchant portal and Super Admin. Off
+    # unless AI_ENABLED=true AND OPENAI_API_KEY and AI_MODEL are both set;
+    # with any one missing the panel says "not configured" and no request
+    # ever leaves for the provider. Same vendor and variable names as
+    # Infinity Billing.
+    #
+    # The model never receives a full phone number, a merchant id it could
+    # change, or a tool that writes: see app/services/ai/.
+    ai_enabled: bool = False
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    ai_model: str = ""
+    ai_timeout_seconds: float = 30.0
+    ai_max_output_tokens: int = 900
+    # Tool rounds per question. Each round is one provider call; three is
+    # enough for "find it, then show its ledger" with one retry.
+    ai_max_tool_rounds: int = 3
+    # Per signed-in user, per minute. One question can mean several
+    # provider calls and database reads, so this is deliberately low.
+    ai_chat_max_per_minute_per_user: int = 10
+
+    @property
+    def ai_configured(self) -> bool:
+        return bool(self.ai_enabled and self.openai_api_key.strip() and self.ai_model.strip())
+
     @property
     def super_admin_sms_numbers(self) -> list[str]:
         """SUPER_ADMIN_SMS_RECIPIENTS parsed into numbers, in the order given.

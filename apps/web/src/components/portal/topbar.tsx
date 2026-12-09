@@ -11,6 +11,7 @@ import { MERCHANT_ROLES, USER_ROLE_LABELS } from "@/lib/portal/roles";
 import type { MerchantUser } from "@/lib/portal/types";
 
 import { Icon } from "./icon";
+import { InfinityAiButton } from "./infinity-ai-button";
 import { useRole } from "./role-context";
 
 function initials(name: string | null, email: string | null): string {
@@ -104,13 +105,10 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
             ))}
           </select>
         </label>
-        <Link
-          href="/dashboard/pay-by-link"
-          className="hidden lg:flex items-center gap-2 bg-primary-container text-on-primary px-4 py-2 rounded-lg text-sm font-medium hover:opacity-90 transition-opacity"
-        >
-          <Icon name="add" className="text-[20px]" />
-          New Pay by Link
-        </Link>
+        {/* Was a "New Pay by Link" shortcut. Pay by Link itself is
+            unchanged and stays in the sidebar; the header slot now opens
+            the read-only InfinityPay AI panel. */}
+        <InfinityAiButton />
         <div className="relative hidden sm:block">
           <button
             onClick={() => setHelpOpen((open) => !open)}

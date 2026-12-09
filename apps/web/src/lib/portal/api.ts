@@ -11,6 +11,8 @@
  * No component should import mock-data.ts directly — only this file does.
  */
 
+import type { AiChatMessage, AiChatReply, MerchantPlatformStatus } from "@/lib/ai/types";
+import type { AiLanguageChoice } from "@/lib/ai/i18n";
 import { getAccessTokenClient } from "@/lib/supabase/client-session";
 
 import { mockSupportTickets, MOCK_MERCHANT_ID } from "./mock-data";
@@ -1220,4 +1222,22 @@ export async function getOverviewReport(
   // screens, and showing zeros for a failure tells a merchant they took
   // nothing when they may not have.
   return apiRead<MerchantOverviewReport>(`/v1/merchant/overview-report?${query}`);
+}
+
+// --- InfinityPay AI (LIVE, read-only) ------------------------------------------
+//
+// POST /v1/merchant/ai/chat. The browser sends only the conversation; which
+// business it is about comes from the signed-in session on the server, and
+// every lookup behind the answer is read-only and limited to that business.
+// Phone numbers typed here are swapped for placeholders on the server before
+// anything reaches the AI provider. Nothing here is sent to analytics.
+
+export async function askInfinityAi(messages: AiChatMessage[], language: AiLanguageChoice = "auto"): Promise<AiChatReply> {
+  return apiWrite<AiChatReply>("/v1/merchant/ai/chat", "POST", { messages, language });
+}
+
+/** One word per payment network, inferred from recent platform-wide
+ * outcomes. No figures, infrastructure or configuration. */
+export async function getMerchantPlatformStatus(): Promise<MerchantPlatformStatus | null> {
+  return apiGet<MerchantPlatformStatus>("/v1/merchant/platform-status");
 }

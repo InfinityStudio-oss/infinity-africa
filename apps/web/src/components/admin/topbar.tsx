@@ -8,6 +8,8 @@ import { Icon } from "@/components/portal/icon";
 import { LogOutButton } from "@/components/auth/log-out-button";
 import { adminLogout } from "@/lib/supabase/logout";
 
+import { AdminInfinityAiButton } from "./infinity-ai-button";
+
 function initials(name: string | null, email: string): string {
   if (name) {
     const parts = name.split(" ").filter(Boolean);
@@ -76,6 +78,7 @@ export function AdminTopbar({
         </form>
       </div>
       <div className="flex items-center gap-1 md:gap-3">
+        <AdminInfinityAiButton />
         <button className="text-on-surface-variant hover:bg-surface-container-high transition-colors p-2 rounded-full relative" aria-label="Notifications">
           <Icon name="notifications" />
           {notificationCount > 0 && (
