@@ -391,6 +391,13 @@ body {
   outline-offset: 2px;
 }
 
+/* The message box shows focus on its rounded container (focus-within
+   border and glow), so the textarea's own square outline would draw a
+   second rectangle inside it. */
+.ai-drawer textarea:focus-visible {
+  outline: none;
+}
+
 /* Light ink for content sitting on the page rather than on a panel.
    Redefined here because the page is darker than the old gradient, so
    the muted step can afford to be dimmer and still clear AA: #cfe6f0 is
