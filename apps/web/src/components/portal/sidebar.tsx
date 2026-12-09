@@ -7,6 +7,12 @@ import { isPathAllowedForRole } from "@/lib/portal/roles";
 
 import { Icon } from "./icon";
 import { PORTAL_NAV_GROUPS } from "./nav-items";
+import {
+  SIDEBAR_ITEM_TEXT,
+  SIDEBAR_ITEM_TEXT_ACTIVE,
+  SIDEBAR_NAV_TEXT,
+  SIDEBAR_SECTION_HEADING,
+} from "./sidebar-typography";
 import { useRole } from "./role-context";
 
 export function Sidebar({
@@ -52,11 +58,11 @@ export function Sidebar({
         {/* portal-sidebar-nav carries the icon sizing (app/globals.css) —
             it cannot be a Tailwind utility on the span, see the comment
             on the rule for why. */}
-        <nav className="portal-sidebar-nav flex-1">
+        <nav className={`portal-sidebar-nav flex-1 ${SIDEBAR_NAV_TEXT}`}>
           {visibleGroups.map((group, groupIndex) => (
             <div key={group.label ?? "primary"} className={groupIndex === 0 ? "" : "mt-5"}>
               {group.label && (
-                <h2 className="px-4 mb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-text/45">
+                <h2 className={SIDEBAR_SECTION_HEADING}>
                   {group.label}
                 </h2>
               )}
@@ -78,7 +84,7 @@ export function Sidebar({
                       <div
                         key={item.href}
                         title="Available once your account is verified"
-                        className="flex items-center gap-2.5 px-4 py-2 rounded-lg text-sidebar-text/40 text-sm font-medium cursor-not-allowed"
+                        className={`flex items-center gap-2.5 px-4 py-2 rounded-lg text-sidebar-text/40 ${SIDEBAR_ITEM_TEXT} cursor-not-allowed`}
                       >
                         <Icon name={item.icon} className="shrink-0" />
                         <span className="truncate flex-1">{item.label}</span>
@@ -94,8 +100,8 @@ export function Sidebar({
                       onClick={onClose}
                       className={
                         isActive
-                          ? "flex items-center gap-2.5 px-4 py-2 rounded-lg bg-sidebar-active-bg text-sidebar-active-text font-bold text-sm shadow-sm"
-                          : "flex items-center gap-2.5 px-4 py-2 rounded-lg text-sidebar-text/90 hover:bg-sidebar-hover hover:text-white transition-colors text-sm font-medium"
+                          ? `flex items-center gap-2.5 px-4 py-2 rounded-lg bg-sidebar-active-bg text-sidebar-active-text ${SIDEBAR_ITEM_TEXT_ACTIVE} shadow-sm`
+                          : `flex items-center gap-2.5 px-4 py-2 rounded-lg text-sidebar-text/90 hover:bg-sidebar-hover hover:text-white transition-colors ${SIDEBAR_ITEM_TEXT}`
                       }
                     >
                       <Icon name={item.icon} filled={isActive} className="shrink-0" />

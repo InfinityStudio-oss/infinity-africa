@@ -184,3 +184,24 @@ describe("AdminSidebar active page", () => {
     expect(current(container)).toEqual([]);
   });
 });
+
+describe("AdminSidebar typography", () => {
+  it("uses the shared sidebar heading and item text styles", async () => {
+    const { SIDEBAR_ITEM_TEXT, SIDEBAR_ITEM_TEXT_ACTIVE, SIDEBAR_SECTION_HEADING } = await import(
+      "@/components/portal/sidebar-typography"
+    );
+    const { container } = await renderAt("/super-admin");
+
+    for (const heading of container.querySelectorAll("nav h2")) {
+      expect(heading.className).toBe(SIDEBAR_SECTION_HEADING);
+    }
+    const active = container.querySelector('nav a[aria-current="page"]');
+    expect(active?.className).toContain(SIDEBAR_ITEM_TEXT_ACTIVE);
+    const inactive = [...container.querySelectorAll("nav a")].filter((a) => !a.hasAttribute("aria-current"));
+    expect(inactive.length).toBeGreaterThan(0);
+    for (const link of inactive) {
+      expect(link.className).toContain(SIDEBAR_ITEM_TEXT);
+      expect(link.className).not.toMatch(/font-bold/);
+    }
+  });
+});

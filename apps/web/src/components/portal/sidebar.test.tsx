@@ -125,3 +125,25 @@ describe("Sidebar", () => {
     }
   });
 });
+
+describe("Sidebar typography", () => {
+  it("uses the shared sidebar heading and item text styles", async () => {
+    const { SIDEBAR_ITEM_TEXT, SIDEBAR_ITEM_TEXT_ACTIVE, SIDEBAR_SECTION_HEADING } = await import(
+      "./sidebar-typography"
+    );
+    const { Sidebar } = await import("./sidebar");
+    const { container } = render(<Sidebar open onClose={() => {}} />);
+
+    const headings = [...container.querySelectorAll("nav h2")];
+    expect(headings.length).toBeGreaterThan(0);
+    for (const heading of headings) {
+      expect(heading.className).toBe(SIDEBAR_SECTION_HEADING);
+    }
+    const overview = container.querySelector('nav a[href="/dashboard/overview"]');
+    expect(overview?.className).toContain(SIDEBAR_ITEM_TEXT_ACTIVE);
+    for (const link of container.querySelectorAll('nav a:not([href="/dashboard/overview"])')) {
+      expect(link.className).toContain(SIDEBAR_ITEM_TEXT);
+      expect(link.className).not.toMatch(/font-bold/);
+    }
+  });
+});
