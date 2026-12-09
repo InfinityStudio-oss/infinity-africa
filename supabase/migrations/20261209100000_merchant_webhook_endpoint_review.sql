@@ -82,6 +82,7 @@ comment on column public.merchant_webhook_reviews.note is
 create index if not exists merchant_webhook_reviews_state_idx
   on public.merchant_webhook_reviews (review_state);
 
+drop trigger if exists merchant_webhook_reviews_set_updated_at on public.merchant_webhook_reviews;
 create trigger merchant_webhook_reviews_set_updated_at
   before update on public.merchant_webhook_reviews
   for each row execute function public.set_updated_at();
