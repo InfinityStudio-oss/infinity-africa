@@ -24,6 +24,7 @@ vi.mock("next/navigation", () => ({
 const askInfinityAi = vi.fn();
 vi.mock("@/lib/portal/api", () => ({
   getMyMembership: vi.fn().mockResolvedValue(membership),
+  getMyMerchant: vi.fn().mockResolvedValue({ business_name: "Acme Ltd" }),
   askInfinityAi: (...args: unknown[]) => askInfinityAi(...args),
   getMerchantPlatformStatus: vi.fn().mockResolvedValue(null),
   getMerchantAiBriefing: vi.fn().mockResolvedValue(null),
@@ -44,15 +45,17 @@ describe("Topbar", () => {
 
     fireEvent.click(screen.getByLabelText("Account menu"));
 
-    await waitFor(() => expect(screen.getByText("Amina Admin")).toBeInTheDocument());
-    const menu = screen.getByText("Amina Admin").closest("div")!.parentElement as HTMLElement;
+    // Generous timeout: two mocked fetches resolve after render, and under a
+    // full parallel test run the default 1s was occasionally not enough.
+    await waitFor(() => expect(screen.getByText("Amina Admin")).toBeInTheDocument(), { timeout: 5000 });
+    const menu = screen.getByRole("menu", { name: "Account" });
     expect(within(menu).getByText("amina@merchant.co.tz")).toBeInTheDocument();
-    expect(within(menu).getByText("Admin")).toBeInTheDocument();
-    expect(within(menu).getByRole("button", { name: "Log out" })).toBeInTheDocument();
-    expect(within(menu).getByRole("link", { name: /Profile & Settings/i })).toHaveAttribute(
-      "href",
-      "/dashboard/profile",
-    );
+    // Role and business, as in Infinity Billing ("Owner · Infinity").
+    await waitFor(() => expect(within(menu).getByText("Admin · Acme Ltd")).toBeInTheDocument(), { timeout: 5000 });
+    expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Settings" })).toHaveAttribute("href", "/dashboard/profile");
+    expect(within(menu).queryByText("Theme")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("Language")).not.toBeInTheDocument();
   });
 
   it("does not show a notifications bell", async () => {
@@ -95,11 +98,13 @@ describe("Topbar", () => {
     expect(hrefs).toContain("/dashboard/pay-by-link");
   });
 
-  it("opens a help popover showing the real support email, instead of a silent mailto link", async () => {
+  it("has no separate help icon; Help in the account menu shows the real support email, not a silent mailto link", async () => {
     const { Topbar } = await import("./topbar");
     render(<Topbar onOpenSidebar={() => {}} />);
 
-    fireEvent.click(screen.getByLabelText("Help"));
+    expect(screen.queryByLabelText("Help")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Account menu"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Help" }));
 
     expect(screen.getByText("info@infinitypay.me")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open in email app" })).toHaveAttribute(

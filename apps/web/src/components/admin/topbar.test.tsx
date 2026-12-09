@@ -37,6 +37,15 @@ describe("AdminTopbar", () => {
     vi.clearAllMocks();
   });
 
+  it("has no notification bell or separate help icon in the header", async () => {
+    const { AdminTopbar } = await import("./topbar");
+    render(<AdminTopbar onOpenSidebar={() => {}} adminEmail="ceo@infinitypay.me" adminFullName={null} />);
+
+    expect(screen.queryByLabelText("Notifications")).not.toBeInTheDocument();
+    expect(screen.queryByText("help_outline")).not.toBeInTheDocument();
+    expect(screen.queryByText("notifications")).not.toBeInTheDocument();
+  });
+
   it("shows the signed-in admin's real name, email, and role in the account menu", async () => {
     const { AdminTopbar } = await import("./topbar");
     render(<AdminTopbar onOpenSidebar={() => {}} adminEmail="ceo@infinitypay.me" adminFullName="Amina CEO" />);
@@ -47,15 +56,17 @@ describe("AdminTopbar", () => {
     // always-visible topbar label next to the avatar, and once inside the
     // dropdown's identity header — the dropdown copy renders last in the DOM.
     await waitFor(() => expect(screen.getAllByText("Amina CEO").length).toBeGreaterThan(1));
-    const menu = screen.getAllByText("Amina CEO").at(-1)!.closest("div")!.parentElement as HTMLElement;
+    const menu = screen.getByRole("menu", { name: "Account" });
+    expect(within(menu).getByText("Amina CEO")).toBeInTheDocument();
     expect(within(menu).getByText("ceo@infinitypay.me")).toBeInTheDocument();
     expect(within(menu).getByText("Super Admin")).toBeInTheDocument();
-    expect(within(menu).getByRole("button", { name: "Log out" })).toBeInTheDocument();
-    expect(within(menu).getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/super-admin/profile");
-    expect(within(menu).getByRole("link", { name: "Change Password" })).toHaveAttribute(
-      "href",
-      "/super-admin/settings",
-    );
+    expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Profile" })).toHaveAttribute("href", "/super-admin/profile");
+    expect(within(menu).getByRole("menuitem", { name: "Settings" })).toHaveAttribute("href", "/super-admin/settings");
+    expect(within(menu).getByRole("menuitem", { name: "Help" })).toHaveAttribute("href", "/developers");
+    // Like Infinity Billing's menu, minus theme and language switches.
+    expect(within(menu).queryByText("Theme")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("Language")).not.toBeInTheDocument();
   });
 
   it("falls back to an email-derived initial when no full name is set yet", async () => {

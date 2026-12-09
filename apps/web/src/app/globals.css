@@ -366,7 +366,10 @@ body {
 
    Contrast on --ai-bg #0d1b2a: ink #e8f1f6 15.6:1, muted #a9bccb 9.3:1,
    accent #5fd4dc 10.2:1, warning #f6c25b 11.0:1. */
-.ai-drawer {
+/* The header account menu wears the same dark surface as the AI drawer,
+   matching Infinity Billing's menu. */
+.ai-drawer,
+.account-menu {
   --ai-bg: #0d1b2a;
   --ai-card: #132638;
   --ai-card-border: rgba(255, 255, 255, 0.1);
@@ -386,7 +389,8 @@ body {
   color-scheme: dark;
 }
 
-.ai-drawer :focus-visible {
+.ai-drawer :focus-visible,
+.account-menu :focus-visible {
   outline: 2px solid var(--ai-accent);
   outline-offset: 2px;
 }
