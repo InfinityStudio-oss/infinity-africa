@@ -189,20 +189,34 @@ body {
   visibility: hidden;
 }
 
-/* The dashboards are sans-serif, like the rest of the product.
+/* The signed-in platforms are set in Plus Jakarta Sans, matching
+   Infinity Billing.
    ---------------------------------------------------------------
-   These two shells used to be set to Times New Roman while the public
-   site used Inter, so the portal rendered in a serif that did not match
-   anything else and read as dated beside its own marketing pages. One
-   typeface now, everywhere.
+   Super Admin and the merchant portal use Plus Jakarta Sans for all text
+   and JetBrains Mono for font-mono. The variables come from lib/fonts.ts
+   and are applied on the scope element by AdminShell / PortalShell. The
+   public site keeps Inter. Inter stays next in the stack, so if the
+   variable is ever missing the shells fall back to the site's own face
+   rather than a system one.
 
-   Material Symbols icons are unaffected either way: the icon stylesheet
-   sets its own font-family on .material-symbols-outlined with higher
-   specificity than this inherited rule. */
+   Material Symbols icons are unaffected: .material-symbols-outlined sets
+   its own font-family, which wins over this inherited one.
+
+   The .font-mono rule is unlayered on purpose, so it beats Tailwind's
+   layered font-mono utility. Tabular figures keep columns of amounts and
+   references aligned, as in Infinity Billing. */
 .portal-shell-scope,
 .admin-shell-scope {
-  font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-platform-sans), var(--font-inter), ui-sans-serif,
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+}
+
+.portal-shell-scope .font-mono,
+.admin-shell-scope .font-mono {
+  font-family: var(--font-platform-mono), ui-monospace, SFMono-Regular,
+    Menlo, Consolas, "Liberation Mono", monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The page itself: a muted slate-blue sweep with a soft teal edge, as
