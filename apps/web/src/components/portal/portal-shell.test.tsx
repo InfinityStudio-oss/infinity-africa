@@ -54,4 +54,12 @@ describe("PortalShell", () => {
 
     expect(container.querySelectorAll("main")).toHaveLength(1);
   });
+
+  it("sets the platform typefaces (Plus Jakarta Sans, JetBrains Mono) on its scope", async () => {
+    const { PortalShell } = await import("./portal-shell");
+    const { container } = render(<PortalShell>content</PortalShell>);
+
+    const scope = container.querySelector(".portal-shell-scope");
+    expect(scope).toHaveClass("--font-platform-sans", "--font-platform-mono");
+  });
 });

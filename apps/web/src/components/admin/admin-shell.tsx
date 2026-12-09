@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import { PLATFORM_FONT_CLASSES } from "@/lib/fonts";
+
 import { AdminSidebar } from "./sidebar";
 import { AdminTopbar } from "./topbar";
 
@@ -19,7 +21,9 @@ export function AdminShell({
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="admin-shell-scope app-gradient-surface min-h-screen bg-background text-on-background">
+    <div
+      className={`admin-shell-scope ${PLATFORM_FONT_CLASSES} app-gradient-surface min-h-screen bg-background text-on-background`}
+    >
       <AdminSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <AdminTopbar
         onOpenSidebar={() => setSidebarOpen(true)}

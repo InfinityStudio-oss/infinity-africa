@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { PLATFORM_FONT_CLASSES } from "@/lib/fonts";
 import { isPathAllowedForRole, USER_ROLE_LABELS } from "@/lib/portal/roles";
 
 import { EmptyState } from "./empty-state";
@@ -67,7 +68,9 @@ export function PortalShell({
     <RoleProvider>
       {/* app-gradient-surface paints the slate-blue wash; bg-background
           stays as the opaque fallback underneath it. */}
-      <div className="portal-shell-scope app-gradient-surface min-h-screen bg-background text-on-background">
+      <div
+        className={`portal-shell-scope ${PLATFORM_FONT_CLASSES} app-gradient-surface min-h-screen bg-background text-on-background`}
+      >
         <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} verified={verified} />
         <Topbar onOpenSidebar={() => setSidebarOpen(true)} />
         <main className={mainClassName}>
