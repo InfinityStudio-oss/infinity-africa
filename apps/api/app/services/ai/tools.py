@@ -31,6 +31,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from datetime import date as date_type
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -435,6 +436,107 @@ def platform_health_summary(ctx: ToolContext, _args: NoArgs) -> dict[str, Any]:
 # --- registry -------------------------------------------------------------------
 
 
+# --- today's activity -----------------------------------------------------------
+
+MAX_LISTED = 10
+
+
+class DayArgs(ToolArgs):
+    date: date_type | None = Field(
+        None,
+        description=f"A day in Africa/Dar_es_Salaam, YYYY-MM-DD, within the last {MAX_RANGE_DAYS} days. Default: today.",
+    )
+
+    @model_validator(mode="after")
+    def _recent(self) -> DayArgs:
+        if self.date is not None:
+            today = (datetime.now(timezone.utc) + timedelta(hours=3)).date()
+            if self.date > today or (today - self.date).days >= MAX_RANGE_DAYS:
+                raise ValueError("date_range_too_long")
+        return self
+
+
+class ListPaymentsArgs(DayArgs):
+    status: Literal["successful", "failed", "pending", "cancelled", "reversed"] | None = Field(
+        None, description="Only payments in this state. Omit for all."
+    )
+    limit: int = Field(MAX_LISTED, ge=1, le=MAX_LISTED, description=f"At most {MAX_LISTED}.")
+
+
+def _day(ctx: ToolContext, args: DayArgs):
+    return args.date or (ctx.now + timedelta(hours=3)).date()
+
+
+def list_payments(ctx: ToolContext, args: ListPaymentsArgs) -> dict[str, Any]:
+    """This business's payments on ONE day, newest first, at most 10, with
+    masked phones. Bounded on purpose: it answers "show today's failed
+    payments", not "export my history"."""
+    merchant_id = _merchant_id(ctx)
+    day = _day(ctx, args)
+    start, end = dar_es_salaam_day_bounds_utc(day, day)
+    rows = (
+        ctx.db.table("collections")
+        .select("*")
+        .eq("merchant_id", merchant_id)
+        .gte("created_at", start.isoformat())
+        .lt("created_at", end.isoformat())
+        .order("created_at", desc=True)
+        .limit(MAX_ROWS_SCANNED)
+        .execute()
+        .data
+        or []
+    )
+    truncated = len(rows) >= MAX_ROWS_SCANNED
+    rows = [r for r in rows if r.get("merchant_id") == merchant_id]
+    if args.status:
+        wanted = "pending_unconfirmed" if args.status == "pending" else args.status
+        rows = [r for r in rows if _status_category(r.get("status")) == wanted]
+    shown = rows[: args.limit]
+    refs = _transaction_references(ctx, [str(r["id"]) for r in shown])
+    result: dict[str, Any] = {
+        "date": day.isoformat(),
+        "timezone": "Africa/Dar_es_Salaam",
+        "match_count": len(rows) if not truncated else f"more than {MAX_ROWS_SCANNED} payments that day were scanned",
+        "shown": len(shown),
+        "payments": [_compact(_summarise(r, refs.get(str(r["id"])), ctx.language)) for r in shown],
+    }
+    # Each status's meaning once, not on every row: ten full rows would not
+    # fit the tool-output cap and the model would get a cut-off fragment.
+    result["status_meanings"] = {
+        p["status_category"]: STATUS_MEANINGS[ctx.language][p["status_category"]] for p in result["payments"]
+    }
+    if len(rows) > len(shown):
+        result["more_note"] = (
+            f"Only the newest {len(shown)} are listed. The full list is on the Transactions page."
+        )
+    if not rows:
+        result["no_match_note"] = TOOL_NOTES[ctx.language]["no_match"]
+    return result
+
+
+_COMPACT_DROP = ("status_meaning", "payment_id", "method", "last_updated_at")
+
+
+def _compact(summary: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in summary.items() if k not in _COMPACT_DROP and v is not None}
+
+
+def daily_summary(ctx: ToolContext, args: DayArgs) -> dict[str, Any]:
+    """Counts and successful totals for this business on one day."""
+    from app.services.ai.briefing import day_activity
+
+    return day_activity(ctx.db, merchant_id=_merchant_id(ctx), now=ctx.now, day=_day(ctx, args))
+
+
+def platform_activity(ctx: ToolContext, args: DayArgs) -> dict[str, Any]:
+    """Platform-wide counts and totals for one day. Aggregates only."""
+    from app.services.ai.briefing import day_activity
+
+    if ctx.scope != "super_admin":
+        raise PermissionError("platform activity is for Super Admins")
+    return day_activity(ctx.db, merchant_id=None, now=ctx.now, day=_day(ctx, args))
+
+
 @dataclass(frozen=True)
 class AITool:
     name: str
@@ -470,6 +572,27 @@ TOOLS: dict[str, AITool] = {
             scopes=frozenset({"merchant"}),
         ),
         AITool(
+            name="list_payments",
+            description=(
+                f"List this business's own payments on ONE day (default today), newest first, at most "
+                f"{MAX_LISTED}, optionally only one status (successful, failed, pending, cancelled, "
+                "reversed). Masked phone numbers. Use for questions like \"show today's failed payments\"."
+            ),
+            args_model=ListPaymentsArgs,
+            handler=list_payments,
+            scopes=frozenset({"merchant"}),
+        ),
+        AITool(
+            name="get_daily_summary",
+            description=(
+                "This business's activity on ONE day (default today): successful totals per currency and "
+                "counts of successful, failed, pending, cancelled and reversed payments."
+            ),
+            args_model=DayArgs,
+            handler=daily_summary,
+            scopes=frozenset({"merchant"}),
+        ),
+        AITool(
             name="get_payment_ledger",
             description=(
                 "Ledger entries on this business's own accounts for exactly ONE payment, identified by "
@@ -498,6 +621,16 @@ TOOLS: dict[str, AITool] = {
             ),
             args_model=NoArgs,
             handler=platform_health_summary,
+            scopes=frozenset({"super_admin"}),
+        ),
+        AITool(
+            name="get_platform_activity",
+            description=(
+                "Platform-wide payment activity on ONE day (default today) for Super Admins: successful "
+                "totals per currency and counts by status. Aggregates only, no merchant or customer detail."
+            ),
+            args_model=DayArgs,
+            handler=platform_activity,
             scopes=frozenset({"super_admin"}),
         ),
     )

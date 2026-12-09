@@ -357,6 +357,40 @@ body {
   color: var(--panel-ink, var(--color-on-surface));
 }
 
+/* The InfinityPay AI drawer. Solid and dark, like Infinity Billing's, and
+   defined on the drawer itself rather than inherited: it is portalled to
+   <body>, outside both shell scopes, because the top bar's backdrop-filter
+   would otherwise become the containing block for a `fixed` element and
+   squeeze the drawer into the header. An earlier version used bg-surface,
+   the translucent card colour, and the page showed straight through it.
+
+   Contrast on --ai-bg #0d1b2a: ink #e8f1f6 15.6:1, muted #a9bccb 9.3:1,
+   accent #5fd4dc 10.2:1, warning #f6c25b 11.0:1. */
+.ai-drawer {
+  --ai-bg: #0d1b2a;
+  --ai-card: #132638;
+  --ai-card-border: rgba(255, 255, 255, 0.1);
+  --ai-ink: #e8f1f6;
+  --ai-muted: #a9bccb;
+  --ai-accent: #5fd4dc;
+  --ai-accent-strong: #087e8b;
+  --ai-warning: #f6c25b;
+  --ai-danger: #ff9b8f;
+  background-color: var(--ai-bg);
+  color: var(--ai-ink);
+  border-color: var(--ai-card-border);
+  /* The platform face (Plus Jakarta Sans), from the font classes the
+     drawer carries itself, since it sits outside the shells. */
+  font-family: var(--font-platform-sans), var(--font-inter), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: dark;
+}
+
+.ai-drawer :focus-visible {
+  outline: 2px solid var(--ai-accent);
+  outline-offset: 2px;
+}
+
 /* Light ink for content sitting on the page rather than on a panel.
    Redefined here because the page is darker than the old gradient, so
    the muted step can afford to be dimmer and still clear AA: #cfe6f0 is

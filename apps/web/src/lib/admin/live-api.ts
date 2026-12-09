@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { AiChatMessage, AiChatReply } from "@/lib/ai/types";
+import type { AiBriefing, AiChatMessage, AiChatReply } from "@/lib/ai/types";
 import type { AiLanguageChoice } from "@/lib/ai/i18n";
 import { darEsSalaamDayBounds, dayInDarEsSalaam, recentDays } from "@/lib/dates";
 import { getAccessToken } from "@/lib/supabase/session";
@@ -1324,6 +1324,11 @@ export async function updateAdminWebhookEndpointReview(
 
 export async function getAdminPlatformHealth(): Promise<AdminPlatformHealth | null> {
   return apiGet<AdminPlatformHealth>("/v1/admin/platform-health");
+}
+
+/** Platform-wide figures and health for the Super Admin AI panel. No AI call. */
+export async function getAdminAiBriefing(): Promise<AiBriefing | null> {
+  return apiGet<AiBriefing>("/v1/admin/ai/briefing");
 }
 
 /** Advisory, aggregate-only questions. The API re-checks the Super Admin

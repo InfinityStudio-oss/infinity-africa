@@ -26,6 +26,7 @@ vi.mock("@/lib/portal/api", () => ({
   getMyMembership: vi.fn().mockResolvedValue(membership),
   askInfinityAi: (...args: unknown[]) => askInfinityAi(...args),
   getMerchantPlatformStatus: vi.fn().mockResolvedValue(null),
+  getMerchantAiBriefing: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/lib/supabase/logout", () => ({
@@ -78,7 +79,7 @@ describe("Topbar", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(trigger);
 
-    const dialog = screen.getByRole("dialog", { name: /Ask InfinityPay AI/i });
+    const dialog = screen.getByRole("dialog", { name: "InfinityPay AI" });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(within(dialog).getByLabelText("Your question")).toHaveFocus();
     expect(within(dialog).getByText(/can make mistakes/i)).toBeInTheDocument();

@@ -6,6 +6,7 @@ import {
   AI_MAX_MESSAGE_CHARS,
   AI_MAX_MESSAGES,
   type AiChatMessage,
+  type AiBriefing,
   type AiChatReply,
 } from "@/lib/ai/types";
 import { isLanguageChoice, type AiLanguageChoice } from "@/lib/ai/i18n";
@@ -66,6 +67,7 @@ import {
   updateWithdrawalAutomationPolicy,
   AdminApiError,
   askAdminInfinityAi,
+  getAdminAiBriefing,
   type CollectionPricingRuleInput,
   type PricingRuleInput,
 } from "./live-api";
@@ -974,7 +976,7 @@ export async function saveWebhookEndpointReviewAction(
 
 /** Super Admin InfinityPay AI. Advisory and read-only: the API re-checks the
  * Super Admin role and MFA, audits the question without its text, and the
- * assistant's only tool is the aggregate health summary. */
+ * assistant only has aggregate tools (platform health and activity). */
 export async function askAdminInfinityAiAction(
   messages: AiChatMessage[],
   language: AiLanguageChoice = "auto",
@@ -989,4 +991,10 @@ export async function askAdminInfinityAiAction(
   } catch (err) {
     throw new Error(err instanceof Error && err.message ? err.message : "InfinityPay AI couldn't answer just now.");
   }
+}
+
+/** Platform-wide figures and health for the Super Admin AI panel's opening
+ * view. The API re-checks the Super Admin role and MFA; no AI call. */
+export async function getAdminAiBriefingAction(): Promise<AiBriefing | null> {
+  return getAdminAiBriefing();
 }

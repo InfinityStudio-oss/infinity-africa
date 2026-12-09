@@ -1,55 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { InfinityAiPanel } from "@/components/ai/infinity-ai-panel";
-import { MERCHANT_AI_COPY, NETWORK_STATUS_STRINGS, type AiLanguage } from "@/lib/ai/i18n";
-import type { MerchantPlatformStatus } from "@/lib/ai/types";
-import { askInfinityAi, getMerchantPlatformStatus } from "@/lib/portal/api";
+import { MERCHANT_AI_COPY } from "@/lib/ai/i18n";
+import { askInfinityAi, getMerchantAiBriefing } from "@/lib/portal/api";
 
 import { Icon } from "./icon";
 
-/** One line, general status only. No figures or infrastructure: the API
- * returns none, and this shows a word per network at most. Operator names
- * are shown as they are, in either language. */
-function NetworkStatusLine({ language }: { language: AiLanguage }) {
-  const [status, setStatus] = useState<MerchantPlatformStatus | null | undefined>(undefined);
-
-  useEffect(() => {
-    let live = true;
-    getMerchantPlatformStatus().then((value) => {
-      if (live) setStatus(value);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  if (status === undefined) return null;
-  const t = NETWORK_STATUS_STRINGS[language];
-  const label = status ? t.overall[status.overall] : t.unavailable;
-  return (
-    <div className="border-b border-surface-container-highest bg-surface-container-low px-5 py-2 text-xs text-on-surface-variant">
-      <p className="flex items-center gap-1.5">
-        <Icon name="monitor_heart" className="text-[16px]" />
-        {label}
-      </p>
-      {status && status.overall !== "operating_normally" && status.networks.length > 0 && (
-        <p className="mt-0.5 pl-6">
-          {status.networks
-            .filter((n) => n.status !== "operating_normally")
-            .map((n) => `${n.name}: ${n.status === "some_failures" ? t.someFailures : t.unknown}`)
-            .join(" · ")}
-        </p>
-      )}
-      <p className="mt-0.5 pl-6 text-[11px]">{t.note}</p>
-    </div>
-  );
-}
-
-/** The merchant portal header's "Ask InfinityPay AI" button and its panel.
+/** The merchant portal header's "Ask InfinityPay AI" button and its drawer.
  * Replaces the header's old Pay by Link shortcut; Pay by Link itself is
- * unchanged and stays in the sidebar. */
+ * unchanged and stays in the sidebar. The drawer opens on today's figures
+ * for this business (no AI call), including a one-word payment network
+ * status inferred from InfinityPay's own payments. */
 export function InfinityAiButton() {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -72,9 +35,9 @@ export function InfinityAiButton() {
         open={open}
         onClose={() => setOpen(false)}
         ask={askInfinityAi}
+        loadBriefing={getMerchantAiBriefing}
         returnFocusRef={buttonRef}
         copy={MERCHANT_AI_COPY}
-        statusSlot={(language) => <NetworkStatusLine language={language} />}
       />
     </>
   );
