@@ -150,3 +150,20 @@ describe("NotificationEmailTable — the collection-emails switch", () => {
     );
   });
 });
+
+describe("NotificationEmailTable — controls on the gradient", () => {
+  it("draws the search box on a light panel and the controls beside it in light ink", async () => {
+    const { NotificationEmailTable } = await import("./notification-email-table");
+    render(<NotificationEmailTable rows={[row()]} search="uhuru" page={2} totalPages={3} />);
+
+    const search = screen.getByLabelText("Search businesses");
+    expect(search.className).toContain("bg-surface-container-low");
+    expect(search.className).not.toContain("bg-transparent");
+
+    expect(screen.getByRole("button", { name: "Clear" }).className).toContain("on-gradient");
+    expect(screen.getByText(/Page 2 of 3/).className).toContain("on-gradient-muted");
+    for (const name of ["Previous", "Next"]) {
+      expect(screen.getByRole("button", { name }).className).toContain("on-gradient");
+    }
+  });
+});
