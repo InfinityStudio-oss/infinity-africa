@@ -31,7 +31,8 @@ vi.mock("@/lib/admin/live-api", () => ({
 
 /** Renders the cards the way the page does.
  *
- * MetricsSection rather than the page's default export: the page is now
+ * MetricsSection (components/super-admin/overview) rather than the page's
+ * default export: the page is now
  * a synchronous shell of Suspense boundaries whose data is fetched by
  * the async sections inside it, so  returns a tree with
  * these cards still unresolved and every assertion below would pass
@@ -42,7 +43,7 @@ vi.mock("@/lib/admin/live-api", () => ({
  * same shape of test as before. */
 async function renderDashboard(overview: AdminOverview | null) {
   getAdminOverview.mockResolvedValue(overview);
-  const { MetricsSection } = await import("./page");
+  const { MetricsSection } = await import("@/components/super-admin/overview/metrics-section");
   render(await MetricsSection());
 }
 
