@@ -28,6 +28,7 @@ from app.routers import (
     admin_referrals,
     admin_risk,
     admin_sms,
+    admin_webhook_endpoints,
     admin_withdrawal_policy,
     admin_withdrawals,
     auth_actions,
@@ -592,6 +593,7 @@ app.include_router(admin_payout_access.payouts_router, prefix="/v1")
 app.include_router(admin_pricing.router, prefix="/v1")
 app.include_router(admin_collection_pricing.router, prefix="/v1")
 app.include_router(admin_diagnostics.router, prefix="/v1")
+app.include_router(admin_webhook_endpoints.router, prefix="/v1")
 app.include_router(public_disputes.router, prefix="/v1")
 app.include_router(payment_links.router, prefix="/v1")
 app.include_router(payment_links.public_router)  # /public/payment-links — no /v1 prefix

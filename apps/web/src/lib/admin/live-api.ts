@@ -33,6 +33,8 @@ import type {
   AdminRefundRow,
   AdminTransactionRow,
   AdminWebhookEventRow,
+  AdminWebhookEndpointRow,
+  WebhookReviewState,
   AdminWithdrawalRow,
   DisbursementFloatBalance,
   WithdrawalAutomationPolicy,
@@ -1252,4 +1254,65 @@ export async function dismissAdminPayoutRequest(
     "PATCH",
     input,
   );
+}
+
+// --- Webhook endpoint review -------------------------------------------
+
+export const WEBHOOK_ENDPOINTS_PAGE_SIZE = 20;
+
+export interface AdminWebhookEndpointPage {
+  rows: AdminWebhookEndpointRow[];
+  total: number;
+  totalPages: number;
+  /** Set when the request failed, so the page can say "could not be
+   * loaded" instead of rendering an empty list as if nothing existed. */
+  failure: string | null;
+}
+
+/** One server-side page. Search, filters and paging all run in the API;
+ * the browser never receives more than WEBHOOK_ENDPOINTS_PAGE_SIZE rows,
+ * and never a full webhook URL. */
+export async function listAdminWebhookEndpoints(options: {
+  search?: string;
+  reviewState?: WebhookReviewState;
+  configured?: "configured" | "unconfigured";
+  page?: number;
+}): Promise<AdminWebhookEndpointPage> {
+  const query = new URLSearchParams();
+  query.set("page", String(options.page ?? 1));
+  query.set("page_size", String(WEBHOOK_ENDPOINTS_PAGE_SIZE));
+  if (options.search) query.set("search", options.search);
+  if (options.reviewState) query.set("review_state", options.reviewState);
+  if (options.configured) query.set("configured", options.configured);
+  const path = `/v1/admin/webhook-endpoints?${query.toString()}`;
+  try {
+    const res = await fetch(`${API_BASE}${path}`, { headers: await authHeader(), cache: "no-store" });
+    let body: ApiEnvelope<AdminWebhookEndpointRow[]> | null = null;
+    try {
+      body = (await res.json()) as ApiEnvelope<AdminWebhookEndpointRow[]>;
+    } catch {
+      /* not JSON - a gateway error */
+    }
+    if (!res.ok || !body?.success) {
+      const detail = body?.error?.message || body?.error?.code || res.statusText;
+      // Path only - it carries the operator's search, never a webhook URL.
+      console.error(`[admin-api] webhook-endpoints failed: HTTP ${res.status}`);
+      return { rows: [], total: 0, totalPages: 0, failure: `HTTP ${res.status}${detail ? ` — ${detail}` : ""}` };
+    }
+    return {
+      rows: body.data ?? [],
+      total: body.meta?.total ?? 0,
+      totalPages: body.meta?.total_pages ?? 1,
+      failure: null,
+    };
+  } catch (err) {
+    return { rows: [], total: 0, totalPages: 0, failure: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function updateAdminWebhookEndpointReview(
+  merchantId: string,
+  input: { review_state?: WebhookReviewState; note?: string | null },
+): Promise<void> {
+  await apiWrite(`/v1/admin/webhook-endpoints/${encodeURIComponent(merchantId)}/review`, "PUT", input);
 }
