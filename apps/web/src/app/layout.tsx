@@ -4,6 +4,7 @@ import "./globals.css";
 
 import { AnalyticsProvider } from "@/components/providers/analytics-provider";
 import { ICON_FONT_STYLESHEET } from "@/lib/icons/used-icons";
+import { ACCENT_BOOT_SCRIPT } from "@/lib/accent";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -77,8 +78,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${inter.variable} h-full antialiased`}>
+    // suppressHydrationWarning: the accent script below may set
+    // data-accent on <html> before React hydrates. It covers this element's
+    // own attributes only, not its children.
+    <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
       <head>
+        {/* The saved accent colour (lib/accent.ts), applied before first
+            paint so a chosen colour never flashes the default first. */}
+        <script dangerouslySetInnerHTML={{ __html: ACCENT_BOOT_SCRIPT }} />
         {/* Sets .icons-pending before the body paints, so a Material Symbols
             ligature is never shown as its own name ("smartphone",
             "qr_code_scanner") while the icon font is still loading. Inline

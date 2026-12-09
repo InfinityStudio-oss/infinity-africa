@@ -28,6 +28,8 @@ READABLE_TABLES: frozenset[str] = frozenset(
         "ledger_accounts",
         "webhook_events",
         "scheduler_leases",
+        # Facts a business wrote for the assistant (Infinity AI Knowledge).
+        "ai_knowledge_entries",
     }
 )
 

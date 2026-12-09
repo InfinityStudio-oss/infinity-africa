@@ -137,6 +137,12 @@ def test_the_deny_all_tables_are_the_expected_set(check):
     deny_all = sorted(t for t in rls_on if policies[t] == 0)
 
     assert deny_all == [
+        # Added 2026-12-09 with Infinity AI Knowledge. Deny-all because it
+        # is written only by /v1/merchant/ai/knowledge (MERCHANT_ADMIN of
+        # the caller's own business) and read by the AI's read-only tool;
+        # a browser holding the anon key must not read another business's
+        # entries or plant text for its assistant.
+        "ai_knowledge_entries",
         "api_ip_allowlist",
         "api_request_logs",
         "checkout_orders",

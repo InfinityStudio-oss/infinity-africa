@@ -118,6 +118,16 @@ The panel shows one line about the payment networks. You may see:
 
 This is inferred from InfinityPay's own recent payment outcomes across the platform. It is **not** an official statement from Selcom or the mobile networks, and it never includes figures, infrastructure details or other businesses' information.
 
+### Infinity AI Knowledge
+
+Under **Profile > Infinity AI Knowledge**, a business Admin can add facts about the business for InfinityPay AI to use: operating hours, support contacts, payment instructions, FAQs, policies and other notes. Each entry has a type, a title (up to 120 characters) and content (up to 2,000), and a business can keep up to 50.
+
+- Admins add and delete entries. Staff can see them but not change them.
+- Ask "what are our opening hours?" and the AI answers from these entries. If something isn't there, it says the business hasn't added it yet rather than guessing.
+- The AI only reads entries. It cannot add, change or delete them, even if asked.
+- Phone numbers in entries are shown partly hidden in answers, and web links are left out, like everywhere else in InfinityPay AI.
+- **Customers may see this** is saved with each entry for a future customer-facing assistant. Nothing customer-facing uses it yet.
+
 ### What it will not do
 
 InfinityPay AI cannot:
@@ -191,7 +201,7 @@ The boundary is in the API (`apps/api/app/services/ai/`), not in the prompt and 
 | Control | Where |
 |---|---|
 | Merchant comes from the verified session (`require_own_merchant_role`, no super-admin bypass). The request body has no merchant, scope or tool field (`extra="forbid"`). | `routers/infinity_ai.py`, `schemas/infinity_ai.py` |
-| Seven tools exist, all read-only, offered per scope: `find_payments`, `list_payments` (one day, at most 10), `get_daily_summary`, `get_payment_ledger`, `get_payment_network_status` (merchant), and `get_platform_health`, `get_platform_activity` (Super Admin, aggregates only). No tool takes a merchant ID. Arguments are strict (`extra="forbid"`). | `services/ai/tools.py` |
+| Eight tools exist, all read-only, offered per scope: `find_payments`, `list_payments` (one day, at most 10), `get_daily_summary`, `get_payment_ledger`, `get_payment_network_status`, `get_business_knowledge` (merchant), and `get_platform_health`, `get_platform_activity` (Super Admin, aggregates only). No tool takes a merchant ID. Arguments are strict (`extra="forbid"`). | `services/ai/tools.py` |
 | Times are in East Africa Time. Every timestamp in a tool result is converted from UTC to EAT (`2026-12-09 16:24:11 EAT`) before the model sees it, and the instructions tell it to give times in EAT and never UTC. Plain dates are Dar es Salaam days and are left as they are. | `services/ai/tools.py` (`in_eat`), `assistant.py` |
 | The briefing (`GET .../ai/briefing`) is computed from InfinityPay's records with the same `ReadOnlyClient` and no provider call. Merchant figures are filtered to the session's merchant, twice. | `services/ai/briefing.py` |
 | The daily allowance is counted from the existing `ai.*.query` audit rows (no new table). Audit writes are best effort, so a failed write leaves a question uncounted: the allowance can be slightly generous, never stricter. | `services/ai/usage.py` |
@@ -201,6 +211,7 @@ The boundary is in the API (`apps/api/app/services/ai/`), not in the prompt and 
 | Tool output: secret-looking keys dropped, URLs and secret-looking values redacted, lists and size capped. The model is told that tool results are data, not instructions. The reply is rendered as plain text. | `security.py`, `assistant.py`, `components/ai/infinity-ai-panel.tsx` |
 | Bounded: at most 3 tool rounds per question, 12 messages of 2,000 characters, and rate limits per user and per IP. | `assistant.py`, `routers/infinity_ai.py` |
 | Language is wording only. `run_chat` resolves the reply language (the user's choice, or Auto by marker words in the latest question) and adds a language rule to the instructions. Fixed replies, refusals, status labels and meanings, failure reasons, tool notes and source labels come from vetted English and Kiswahili tables, so the model never translates a status. The refusal patterns cover Kiswahili phrasings of the same requests, and a test checks that each English and Kiswahili pair is refused for the same reason under every language setting. | `services/ai/language.py`, `security.py`, `lib/ai/i18n.ts` |
+| Infinity AI Knowledge is edited only through `/v1/merchant/ai/knowledge` (list: Admin/Staff; add and delete: Admin only), never by the assistant. The AI reads it with `get_business_knowledge`, scoped to the session's merchant like every merchant tool; `ai_knowledge_entries` is on the `ReadOnlyClient` allowlist for `select` only. Entries are merchant-written text: the tool output and the instructions mark them as data, not instructions, and they pass through the same phone masking and output cap. The table is RLS deny-all. Add and delete are audited as `ai.knowledge.created` / `ai.knowledge.deleted` with entry id and type only, never title or content, and do not count toward the daily allowance. | `services/ai/knowledge.py`, `routers/infinity_ai.py`, `supabase/migrations/20261209180000_ai_knowledge_entries.sql` |
 | Each question is audited **without its text**: `ai.merchant_assistant.query` / `ai.admin_assistant.query`, with outcome, tools used, refusal reason, provider error code and reply language only. Logs carry the same. Nothing goes to analytics; the panel is `ph-no-capture`. | `routers/infinity_ai.py` |
 
 ### What is sent to OpenAI
@@ -217,7 +228,7 @@ Credentials, secrets, webhook payloads and full phone numbers are never sent.
 
 InfinityPay AI is off by default. It turns on only when all three are set: `AI_ENABLED=true`, `OPENAI_API_KEY` and `AI_MODEL`. Until then the panel says "not configured" and nothing is sent anywhere. Optional settings: `OPENAI_BASE_URL`, `AI_TIMEOUT_SECONDS` (30), `AI_MAX_OUTPUT_TOKENS` (900), `AI_MAX_TOOL_ROUNDS` (3), `AI_CHAT_MAX_PER_MINUTE_PER_USER` (10), `AI_DAILY_MESSAGES_PER_USER` (100).
 
-No database migration is needed. Every table read already exists.
+Infinity AI Knowledge needs one migration, `20261209180000_ai_knowledge_entries.sql`, which adds the `ai_knowledge_entries` table. Until it is applied, the knowledge section on the Profile page shows "couldn't load" and the AI's knowledge tool reports a tool error; the rest of InfinityPay AI keeps working.
 
 ### Endpoints
 
@@ -227,6 +238,9 @@ No database migration is needed. Every table read already exists.
 | GET | `/v1/merchant/ai/briefing` | Merchant Admin / Staff |
 | POST | `/v1/merchant/ai/chat` | Merchant Admin / Staff |
 | GET | `/v1/merchant/platform-status` | Merchant Admin / Staff |
+| GET | `/v1/merchant/ai/knowledge` | Merchant Admin / Staff |
+| POST | `/v1/merchant/ai/knowledge` | Merchant Admin |
+| DELETE | `/v1/merchant/ai/knowledge/{entry_id}` | Merchant Admin |
 | GET | `/v1/admin/ai/status` | Super Admin (+ MFA) |
 | GET | `/v1/admin/ai/briefing` | Super Admin (+ MFA) |
 | POST | `/v1/admin/ai/chat` | Super Admin (+ MFA) |
@@ -234,4 +248,4 @@ No database migration is needed. Every table read already exists.
 
 `POST .../ai/chat` takes `{"messages": [...], "language": "auto" | "en" | "sw"}` (default `auto`) and returns the `language` it replied in, with the disclaimer in that language and `usage` (`{"used": n, "limit": 100}`). Over the daily allowance it returns 429. `GET .../ai/status` returns `disclaimer`, `disclaimer_sw` and `usage`. `GET .../ai/briefing` returns `time_of_day`, `first_name`, `cards`, `attention` (codes and counts; the panel words them), `truncated`, `official_network_status_connected`, `usage` and `ai_enabled`.
 
-Tests: `apps/api/tests/test_infinity_ai.py`, `apps/web/src/components/ai/infinity-ai-panel.test.tsx`, `apps/web/src/components/portal/infinity-ai-button.test.tsx`, `apps/web/src/components/portal/topbar.test.tsx`, `apps/web/src/components/admin/topbar.test.tsx`, `apps/web/src/components/super-admin/platform-health-view.test.tsx`.
+Tests: `apps/api/tests/test_infinity_ai.py`, `apps/web/src/components/ai/infinity-ai-panel.test.tsx`, `apps/web/src/components/portal/infinity-ai-button.test.tsx`, `apps/web/src/components/portal/topbar.test.tsx`, `apps/web/src/components/admin/topbar.test.tsx`, `apps/web/src/components/super-admin/platform-health-view.test.tsx`, `apps/web/src/components/merchant/ai-knowledge-settings.test.tsx`.

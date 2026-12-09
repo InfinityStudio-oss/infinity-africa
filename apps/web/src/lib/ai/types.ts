@@ -69,3 +69,35 @@ export interface MerchantPlatformStatus {
   basis: string;
   note: string;
 }
+
+/** Infinity AI Knowledge: facts the business gives InfinityPay AI. */
+export type AiKnowledgeType =
+  | "operating_hours"
+  | "support_contact"
+  | "payment_instructions"
+  | "faq"
+  | "policy"
+  | "other";
+
+export interface AiKnowledgeEntry {
+  id: string;
+  entry_type: AiKnowledgeType;
+  title: string;
+  content: string;
+  customer_visible: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiKnowledgeList {
+  entries: AiKnowledgeEntry[];
+  limit: number;
+  can_edit: boolean;
+}
+
+export interface AiKnowledgeInput {
+  entry_type: AiKnowledgeType;
+  title: string;
+  content: string;
+  customer_visible: boolean;
+}
