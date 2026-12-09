@@ -421,7 +421,7 @@ export function InfinityAiPanel({
           <label htmlFor={`${titleId}-input`} className="sr-only">
             {t.inputLabel}
           </label>
-          <div className="flex items-end gap-2 rounded-2xl border border-[var(--ai-card-border)] bg-[var(--ai-card)] p-2 focus-within:border-[var(--ai-accent)]">
+          <div className="flex items-end gap-2 rounded-2xl border border-[var(--ai-card-border)] bg-[var(--ai-card)] p-2 transition-[border-color,box-shadow] focus-within:border-[var(--ai-accent)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--ai-accent)_25%,transparent)]">
             <textarea
               id={`${titleId}-input`}
               ref={inputRef}
