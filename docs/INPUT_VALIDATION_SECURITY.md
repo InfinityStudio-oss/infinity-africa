@@ -37,11 +37,27 @@ It **resolves the hostname** before deciding, because a name is not a
 promise: `evil.test` can have an A record pointing at `127.0.0.1`. Every
 resolved address must be public, not just the first.
 
-⚠️ **This is a check at save time, not at send time.** DNS can change
-afterwards — a rebinding attack defeats it. It raises the cost of an
-attempt rather than making one impossible. Closing that properly means
-re-resolving and pinning the address at delivery time, which is worth doing
-if webhook volume ever justifies it.
+**It is checked again at send time, and the connection is pinned.** The
+save-time check alone could be beaten by DNS rebinding: public when saved,
+internal when `httpx.post` looked the name up again to connect. Since
+2026-12-10 every delivery and every test delivery goes through
+`app/core/outbound_webhook_http.py`, which:
+
+- resolves the hostname once and refuses the send if **any** answer is
+  internal (mixed public/private answers are refused, not filtered)
+- connects only to an address from that lookup; httpx never resolves the
+  name itself
+- still uses the hostname for the Host header, TLS SNI and certificate
+  verification
+- never follows redirects (a 3xx is a failed attempt, as before)
+- applies connect/read/write timeouts and a 15-second total deadline, and
+  ignores proxy environment variables
+
+The blocked set also now covers shared CGNAT space, IPv4 addresses wrapped
+in IPv6 (`::ffff:10.0.0.1`, 6to4), AWS's IPv6 metadata address and Azure's
+WireServer (`168.63.129.16`). A refused destination is an ordinary failed
+attempt: same retries, same backoff, nothing sent. Tests:
+`apps/api/tests/test_outbound_webhook_ssrf.py`.
 
 Localhost still works outside production, deliberately, so local
 development is not broken.

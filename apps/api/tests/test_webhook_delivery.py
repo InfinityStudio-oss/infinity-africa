@@ -34,7 +34,9 @@ from app.services.webhook_delivery import (
 from app.services.webhooks import sign_outbound_payload
 from tests.factories import create_merchant
 
-_DELIVERY = "app.services.webhook_delivery.httpx.post"
+# The pinned client every delivery goes through (app/core/outbound_webhook_http.py).
+# Same call shape as httpx.post; its SSRF behaviour has its own tests.
+_DELIVERY = "app.services.webhook_delivery.send_webhook_request"
 
 
 def _merchant(fake_client, *, url="https://merchant.example.com/hooks", secret="whsec_test_value"):

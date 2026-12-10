@@ -123,7 +123,7 @@ def test_send_test_webhook_reports_delivered_result(fake_client, monkeypatch):
         assert "X-Infinity-Signature" in headers
         return httpx.Response(200, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(merchant_webhooks.httpx, "post", _fake_post)
+    monkeypatch.setattr(merchant_webhooks, "send_webhook_request", _fake_post)
 
     response = client.post("/v1/merchant/webhook-config/test", headers=auth_headers(user_id))
 
@@ -148,7 +148,7 @@ def test_send_test_webhook_reports_unreachable_endpoint(fake_client, monkeypatch
     def _fake_post(url, *, content, headers, timeout):
         raise httpx.ConnectError("connection refused", request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(merchant_webhooks.httpx, "post", _fake_post)
+    monkeypatch.setattr(merchant_webhooks, "send_webhook_request", _fake_post)
 
     response = client.post("/v1/merchant/webhook-config/test", headers=auth_headers(user_id))
 

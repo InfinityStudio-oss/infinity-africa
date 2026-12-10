@@ -69,8 +69,9 @@ from supabase import Client
 
 from app.config import get_settings
 from app.core.analytics import track
-from app.core.monitoring import capture_message
 from app.core.errors import ValidationAPIError
+from app.core.monitoring import capture_message
+from app.core.outbound_webhook_http import send_webhook_request
 from app.core.secret_box import decrypt_secret
 from app.core.time import utc_now_iso
 from app.core.url_safety import validate_outbound_url
@@ -270,9 +271,12 @@ def deliver_event(client: Client, event: dict) -> bool:
     # status code, which is a usable oracle for what exists inside the
     # network.
     #
-    # A race remains between resolving here and connecting below, and
-    # closing it properly means connecting to the validated address with
-    # the Host header preserved. This removes the easy version.
+    # This check alone left a race: httpx.post below resolved the name a
+    # second time to connect. send_webhook_request closes it - it resolves
+    # once more, refuses internal answers, and connects only to the address
+    # it validated (app/core/outbound_webhook_http.py). This check stays so
+    # a target that is plainly internal is withheld with no status code,
+    # exactly as before.
     #
     # Deliberately on the same attempts ladder as every other failure
     # rather than failing outright: DNS can be briefly wrong for innocent
@@ -351,7 +355,10 @@ def deliver_event(client: Client, event: dict) -> bool:
     status_code: int | None = None
     delivered = False
     try:
-        response = httpx.post(target_url, content=raw_body, headers=headers, timeout=_TIMEOUT_SECONDS)
+        # Not httpx.post: that resolves the hostname again by itself, after
+        # any check, which is the DNS-rebinding gap. This resolves once,
+        # refuses internal addresses, and connects only to what it checked.
+        response = send_webhook_request(target_url, content=raw_body, headers=headers, timeout=_TIMEOUT_SECONDS)
         status_code = response.status_code
         delivered = response.is_success
     except httpx.HTTPError as exc:

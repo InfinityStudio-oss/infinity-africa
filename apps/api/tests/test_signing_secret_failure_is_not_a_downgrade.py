@@ -39,7 +39,7 @@ def sent(monkeypatch):
         calls.append({"url": url, "headers": headers, "body": content})
         return httpx.Response(200, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(httpx, "post", _post)
+    monkeypatch.setattr(delivery, "send_webhook_request", _post)
     return calls
 
 

@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends
 
 from app.auth import require_own_merchant_role
 from app.core.errors import ValidationAPIError
+from app.core.outbound_webhook_http import send_webhook_request
 from app.core.pagination import PaginationParams, build_page_meta, pagination_params
 from app.core.secret_box import decrypt_secret, encrypt_secret
 from app.core.url_safety import validate_outbound_url
@@ -187,7 +188,9 @@ def send_test_webhook(
 
     started = time.monotonic()
     try:
-        response = httpx.post(webhook_url, content=raw_body, headers=headers, timeout=8.0)
+        # Same pinned, rebinding-safe client as real deliveries. A URL saved
+        # as public can resolve somewhere internal by the time it is tested.
+        response = send_webhook_request(webhook_url, content=raw_body, headers=headers, timeout=8.0)
         latency_ms = int((time.monotonic() - started) * 1000)
         return APIResponse(
             data=WebhookTestResult(delivered=response.is_success, http_status=response.status_code, latency_ms=latency_ms)
