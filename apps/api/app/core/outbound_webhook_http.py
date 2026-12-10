@@ -41,14 +41,17 @@ import logging
 import ssl
 import time
 import typing
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeoutError
 
 import httpcore
 import httpx
 
-from app.config import get_settings
-from app.core.url_safety import DestinationRefused, IPAddress, resolve_destination
+from app.core.url_safety import (
+    DestinationRefused,
+    IPAddress,
+    ResolutionUnavailable,
+    enforce_public_destinations,
+    resolve_destination,
+)
 
 logger = logging.getLogger("infinity.outbound_webhook_http")
 
@@ -60,11 +63,6 @@ _TOTAL_TIMEOUT_SECONDS = 15.0
 # Only the status code is used; a receiver's body is read just far enough
 # to let the connection finish cleanly, never buffered without limit.
 _MAX_RESPONSE_BYTES = 64 * 1024
-
-# DNS lookups run here so a hung resolver is bounded by the deadline. Small
-# and shared: a lookup that outlives its deadline keeps a thread until the
-# system resolver gives up, and that must not grow without bound.
-_dns_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="webhook-dns")
 
 
 class WebhookDestinationRefused(httpx.TransportError):
@@ -230,11 +228,16 @@ def _refuse(reason: str) -> typing.NoReturn:
 
 
 def _resolve_before(host: str, port: int, *, enforce: bool, deadline: float) -> list[IPAddress]:
-    future = _dns_pool.submit(resolve_destination, host, port, enforce=enforce)
+    # Bounded inside resolve_destination (per-lookup timeout, per-host and
+    # global caps), so one merchant's name server that never answers cannot
+    # hold up anyone else's delivery. A timeout or a full queue is a
+    # retryable failure, not a verdict on the destination.
     try:
-        return future.result(timeout=_remaining(deadline, httpx.ConnectTimeout))
-    except FutureTimeoutError:
-        raise httpx.ConnectTimeout("DNS resolution timed out") from None
+        return resolve_destination(
+            host, port, enforce=enforce, timeout=_remaining(deadline, httpx.ConnectTimeout)
+        )
+    except ResolutionUnavailable:
+        raise httpx.ConnectTimeout("DNS resolution unavailable") from None
     except DestinationRefused as exc:
         _refuse(exc.reason)
 
@@ -254,7 +257,7 @@ def send_webhook_request(
     not kept.
     """
     deadline = time.monotonic() + _TOTAL_TIMEOUT_SECONDS
-    enforce = get_settings().environment == "production"
+    enforce = enforce_public_destinations()
 
     try:
         target = httpx.URL(url)

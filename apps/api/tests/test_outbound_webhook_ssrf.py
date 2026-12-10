@@ -375,6 +375,7 @@ INTERNAL_ANSWERS = [
     "::ffff:10.0.0.1",
     "2002:a00:1::1",  # 6to4 wrapping 10.0.0.1
     "64:ff9b::a9fe:a9fe",  # NAT64 of 169.254.169.254
+    "fec0::1",  # deprecated site-local; ipaddress still calls it global
 ]
 
 
@@ -627,9 +628,162 @@ def test_the_worker_counts_a_rebound_destination_as_a_failed_attempt(fake_client
     dns.set(HOST, ["169.254.169.254"])
 
     assert deliver_event(fake_client, event) is False
+    # Exactly one lookup, made by the send itself. The worker's own
+    # pre-check no longer resolves, so the only check is the one whose
+    # answer the connection is pinned to.
+    assert dns.lookups == [HOST]
 
     stored = next(r for r in fake_client.table("webhook_events")._table.rows if r["id"] == event["id"])
     assert stored["status"] == "retrying"
     assert stored["attempts"] == 1
     assert stored.get("response_status_code") is None
     assert dials == []
+
+
+# --- DNS lookups are bounded and isolated -----------------------------------
+
+
+@pytest.fixture
+def fast_lookups(monkeypatch):
+    monkeypatch.setattr(url_safety, "_LOOKUP_TIMEOUT_SECONDS", 0.2)
+
+
+def test_a_name_server_that_never_answers_does_not_stall_other_merchants(
+    production, fast_lookups, monkeypatch, receiver, dials
+):
+    """The review finding: a hung resolver on one merchant's host used to
+    fill a shared 4-thread pool, after which every other merchant's send
+    failed. Now the hung host only ever holds its own few slots."""
+    release = threading.Event()
+    good = "good.merchant.test"
+
+    def _resolver(host, port, *args, **kwargs):
+        import socket
+
+        if host == HOST:
+            release.wait(10)  # a name server that never answers
+            raise socket.gaierror("gave up")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_V4, port))]
+
+    monkeypatch.setattr(url_safety, "_system_getaddrinfo", _resolver)
+    try:
+        for _ in range(12):
+            with pytest.raises(httpx.ConnectTimeout):
+                _send()
+        # Another merchant, immediately afterwards: unaffected. (The test
+        # receiver's certificate is for HOST, so only the connection is
+        # asserted here, not TLS.)
+        with pytest.raises(httpx.ConnectError):
+            _send(f"https://{good}/hook")
+        assert dials == [(PUBLIC_V4, 443)]
+    finally:
+        release.set()
+
+
+def test_lookups_for_one_host_are_capped(fast_lookups, monkeypatch):
+    release = threading.Event()
+
+    def _hang(host, port, *args, **kwargs):
+        release.wait(10)
+        raise OSError("gave up")
+
+    monkeypatch.setattr(url_safety, "_system_getaddrinfo", _hang)
+    try:
+        for _ in range(url_safety._MAX_LOOKUPS_PER_HOST):
+            with pytest.raises(url_safety.ResolutionUnavailable):
+                url_safety.resolve_destination(HOST, 443, enforce=True)
+        started = time.monotonic()
+        with pytest.raises(url_safety.ResolutionUnavailable):
+            url_safety.resolve_destination(HOST, 443, enforce=True)
+        # Refused straight away rather than waiting out another timeout.
+        assert time.monotonic() - started < 0.1
+    finally:
+        release.set()
+
+
+def test_an_unexpected_resolver_error_is_an_ordinary_refusal(production, monkeypatch, dials):
+    """Anything else escaping would skip the attempt counter, so the event
+    would be retried every sweep with no backoff and never give up."""
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("resolver exploded")
+
+    monkeypatch.setattr(url_safety, "_system_getaddrinfo", _boom)
+
+    with pytest.raises(WebhookDestinationRefused):
+        _send()
+    assert dials == []
+
+
+# --- enforcement fails closed -------------------------------------------------
+
+
+@pytest.mark.parametrize("environment", ["staging", "sandbox", "Production", "prod"])
+def test_any_environment_other_than_development_enforces(environment, monkeypatch, dns, dials):
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    get_settings.cache_clear()
+    try:
+        dns.set(HOST, ["10.0.0.1"])
+        with pytest.raises(WebhookDestinationRefused):
+            _send()
+        with pytest.raises(ValidationAPIError):
+            validate_outbound_url(URL, field="Webhook URL")
+        assert dials == []
+    finally:
+        get_settings.cache_clear()
+
+
+# --- nothing of the URL reaches Sentry ----------------------------------------
+
+
+@pytest.fixture
+def sentry_events(monkeypatch):
+    """The real init_sentry() configuration, with a transport that keeps
+    envelopes in memory instead of sending them anywhere."""
+    import sentry_sdk
+    from sentry_sdk.transport import Transport
+
+    from app.core import monitoring
+
+    captured: list = []
+
+    class _Keep(Transport):
+        def capture_envelope(self, envelope):
+            captured.append(envelope.serialize().decode("utf-8", "replace"))
+
+    real_init = sentry_sdk.init
+    monkeypatch.setenv("SENTRY_DSN", "https://public@o0.ingest.sentry.io/0")
+    get_settings.cache_clear()
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kw: real_init(transport=_Keep, **kw))
+    assert monitoring.init_sentry()
+    try:
+        yield captured
+    finally:
+        sentry_sdk.get_client().close()
+        # The SDK falls back to the SENTRY_DSN environment variable when
+        # given no DSN, so remove it first; and keep the in-memory
+        # transport, so nothing after this test can reach the network.
+        monkeypatch.delenv("SENTRY_DSN", raising=False)
+        real_init(dsn="", transport=_Keep, default_integrations=False)
+        assert not sentry_sdk.get_client().dsn  # nothing configured to send to
+        get_settings.cache_clear()
+
+
+def test_a_webhook_url_and_query_never_reach_sentry(production, sentry_events, dns, receiver, dials):
+    """The review finding: httpx breadcrumbs carried the full URL and its
+    query into the next Sentry event - the "delivery exhausted" alert sends
+    one right after a failed POST."""
+    import sentry_sdk
+
+    dns.set(HOST, [PUBLIC_V4])
+    receiver.status = 500
+
+    _send(f"https://{HOST}/hooks/tok-PATHSECRET?token=QUERYSECRET&order=ORD-77")
+    sentry_sdk.capture_message("webhook delivery exhausted - merchant will not receive this event")
+    sentry_sdk.flush()
+
+    blob = "\n".join(sentry_events)
+    assert "webhook delivery exhausted" in blob  # the event really was captured
+    assert "QUERYSECRET" not in blob
+    assert "ORD-77" not in blob
+    assert "PATHSECRET" not in blob

@@ -110,13 +110,57 @@ def _is_sensitive_key(key: str) -> bool:
     return any(part in lowered for part in _SENSITIVE_KEY_PARTS)
 
 
+# A full URL anywhere in event text. Its path and query can carry a
+# merchant's webhook token, a reference or a phone number, so only the
+# origin (scheme://host[:port]) is kept: enough to tell which service an
+# error came from, and nothing a merchant put in their URL.
+_URL_PATTERN = re.compile(r"(?i)\b(https?://[^\s/?#'\"<>]+)[^\s'\"<>]*")
+
+
+def url_origin_only(value: str) -> str:
+    """Cuts every http(s) URL in `value` down to its origin."""
+    return _URL_PATTERN.sub(r"\1", value)
+
+
 def redact_text(value: str) -> str:
     """Pattern-redacts one string. Exposed so the tests can assert
     against the patterns directly, rather than only through a whole
     Sentry event."""
     for pattern in _SECRET_PATTERNS:
         value = pattern.sub(REDACTED, value)
-    return value
+    return url_origin_only(value)
+
+
+# Breadcrumb data keys that carry the part of a URL after the host.
+_BREADCRUMB_URL_PARTS = ("http.query", "http.fragment")
+
+
+def scrub_breadcrumb(crumb: dict, _hint: dict | None = None) -> dict | None:
+    """Sentry `before_breadcrumb`.
+
+    The httpx integration (on by default) records every outbound request
+    as a breadcrumb with the full `url` and a separate `http.query`. For
+    merchant webhooks that is merchant-controlled text - often a token in
+    the query - and it rode along on any later event, including the
+    "webhook delivery exhausted" alert. scrub_event's key-name rules never
+    matched `http.query`, so it went through untouched.
+
+    Now: query and fragment dropped, `url` cut to its origin, and any URL
+    in the message cut the same way. Returns None (drop the crumb) if
+    anything about it is unexpected, rather than risk passing it on.
+    """
+    try:
+        data = crumb.get("data")
+        if isinstance(data, dict):
+            for key in _BREADCRUMB_URL_PARTS:
+                data.pop(key, None)
+            if isinstance(data.get("url"), str):
+                data["url"] = url_origin_only(data["url"])
+        if isinstance(crumb.get("message"), str):
+            crumb["message"] = url_origin_only(crumb["message"])
+        return crumb
+    except Exception:  # noqa: BLE001 - see docstring: drop, never leak
+        return None
 
 
 def _scrub(value: Any, *, depth: int = 0) -> Any:
@@ -168,6 +212,18 @@ def scrub_event(event: dict, _hint: dict | None = None) -> dict | None:
                     if str(name).lower() in _SAFE_HEADERS
                 }
 
+        # Breadcrumbs recorded before before_breadcrumb existed, or by a
+        # path that bypassed it, get the same treatment here.
+        breadcrumbs = event.get("breadcrumbs")
+        crumbs = breadcrumbs.get("values") if isinstance(breadcrumbs, dict) else breadcrumbs
+        if isinstance(crumbs, list):
+            kept = [scrub_breadcrumb(c) if isinstance(c, dict) else None for c in crumbs]
+            kept = [c for c in kept if c is not None]
+            if isinstance(breadcrumbs, dict):
+                breadcrumbs["values"] = kept
+            else:
+                event["breadcrumbs"] = kept
+
         # Server env carries every secret the process started with.
         contexts = event.get("contexts")
         if isinstance(contexts, dict):
@@ -208,6 +264,7 @@ def init_sentry() -> bool:
             environment=settings.sentry_environment or settings.environment,
             traces_sample_rate=settings.sentry_traces_sample_rate,
             before_send=scrub_event,
+            before_breadcrumb=scrub_breadcrumb,
             # Sentry's default turns every logger.error() and
             # logger.exception() into its own alert. That is wrong for this
             # codebase, where catching an error and carrying on is the

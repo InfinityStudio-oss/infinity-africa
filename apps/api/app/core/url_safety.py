@@ -26,11 +26,15 @@ between a check and the connection made a moment later. The delivery path
 with `resolve_destination`, and connects only to the address it validated.
 
 Local development needs `http://localhost` to work, so the check is
-relaxed outside production — deliberately, and only there.
+relaxed in `development` and `test` — deliberately, and only there. Every
+other environment name, including a typo or a new staging environment,
+is treated as production: a check that fails open on an unexpected
+string is not a check.
 """
 
 import ipaddress
 import socket
+import threading
 from urllib.parse import urlparse
 
 from app.config import get_settings
@@ -64,6 +68,73 @@ def _system_getaddrinfo(*args, **kwargs):
     return socket.getaddrinfo(*args, **kwargs)
 
 
+# Environments where internal destinations are allowed (a receiver on
+# localhost). Anything else enforces.
+_RELAXED_ENVIRONMENTS = frozenset({"development", "test"})
+
+
+def enforce_public_destinations() -> bool:
+    """Whether outbound URLs must be HTTPS and public. Fails closed."""
+    return get_settings().environment.strip().lower() not in _RELAXED_ENVIRONMENTS
+
+
+# DNS lookups are bounded three ways. socket.getaddrinfo has no timeout of
+# its own, and a merchant controls their own name server: one that never
+# answers held the calling thread for as long as the OS resolver liked.
+# Run on a shared pool, that let one merchant's dead name server queue up
+# behind every other merchant's delivery. Now each lookup gets its own
+# short-lived thread and a hard timeout, and in-flight lookups are capped
+# per hostname and overall, so a hung name server can only ever occupy a
+# few slots and the rest of the platform keeps resolving.
+_LOOKUP_TIMEOUT_SECONDS = 5.0
+_MAX_LOOKUPS_IN_FLIGHT = 32
+_MAX_LOOKUPS_PER_HOST = 2
+_lookup_lock = threading.Lock()
+_lookups_in_flight: dict[str, int] = {}
+
+
+class ResolutionUnavailable(Exception):
+    """The lookup timed out, or too many are already in flight. Not a
+    verdict on the destination - retrying later may succeed."""
+
+
+def _bounded_getaddrinfo(host: str, port: int, *, timeout: float) -> list:
+    with _lookup_lock:
+        if (
+            sum(_lookups_in_flight.values()) >= _MAX_LOOKUPS_IN_FLIGHT
+            or _lookups_in_flight.get(host, 0) >= _MAX_LOOKUPS_PER_HOST
+        ):
+            raise ResolutionUnavailable("too many lookups in flight")
+        _lookups_in_flight[host] = _lookups_in_flight.get(host, 0) + 1
+
+    outcome: dict[str, object] = {}
+    done = threading.Event()
+
+    def _run() -> None:
+        try:
+            outcome["answers"] = _system_getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except BaseException as exc:  # noqa: BLE001 - reported to the waiter below
+            outcome["error"] = exc
+        finally:
+            # Released when the lookup really ends, not when the caller
+            # stops waiting: a hung lookup keeps its slot, which is what
+            # stops it being retried into an unbounded pile of threads.
+            with _lookup_lock:
+                remaining = _lookups_in_flight.get(host, 1) - 1
+                if remaining > 0:
+                    _lookups_in_flight[host] = remaining
+                else:
+                    _lookups_in_flight.pop(host, None)
+            done.set()
+
+    threading.Thread(target=_run, name="outbound-dns", daemon=True).start()
+    if not done.wait(max(0.0, timeout)):
+        raise ResolutionUnavailable("DNS lookup timed out")
+    if "error" in outcome:
+        raise outcome["error"]  # type: ignore[misc]
+    return outcome["answers"]  # type: ignore[return-value]
+
+
 def is_public_address(ip: IPAddress) -> bool:
     """True only for an address this server may connect to on a merchant's
     behalf.
@@ -87,6 +158,15 @@ def is_public_address(ip: IPAddress) -> bool:
             if inner is not None and not is_public_address(inner):
                 return False
 
+    # NAT64 (64:ff9b::/96) falls inside ::/8, which ipaddress marks
+    # reserved, so it is refused below even when it wraps a public IPv4
+    # address. That is the safe direction and is intentional: do not
+    # "fix" it by allowing the prefix without also judging the embedded
+    # address. The same holds for IPv4-compatible ::a.b.c.d.
+    if isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local:
+        # fec0::/10 - deprecated, but is_global still reports True for it.
+        return False
+
     return ip.is_global and not (
         ip.is_private
         or ip.is_loopback
@@ -109,7 +189,9 @@ class DestinationRefused(Exception):
         self.reason = reason
 
 
-def resolve_destination(host: str, port: int, *, enforce: bool) -> list[IPAddress]:
+def resolve_destination(
+    host: str, port: int, *, enforce: bool, timeout: float = _LOOKUP_TIMEOUT_SECONDS
+) -> list[IPAddress]:
     """Every address `host` resolves to, in resolver order, each validated.
 
     With `enforce`, ALL answers must be public: a response mixing a public
@@ -123,6 +205,10 @@ def resolve_destination(host: str, port: int, *, enforce: bool) -> list[IPAddres
     The caller must connect only to the addresses returned here and must
     not resolve the name again — that second lookup is the gap this
     function exists to close.
+
+    Raises ResolutionUnavailable if the lookup cannot finish within
+    `timeout` or too many are already running; DestinationRefused for
+    everything else, including any unexpected resolver error.
     """
     host = host.strip().rstrip(".").lower()
     if not host:
@@ -139,8 +225,13 @@ def resolve_destination(host: str, port: int, *, enforce: bool) -> list[IPAddres
         addresses: list[IPAddress] = [literal]
     else:
         try:
-            answers = _system_getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except (socket.gaierror, UnicodeError):
+            answers = _bounded_getaddrinfo(host, port, timeout=min(timeout, _LOOKUP_TIMEOUT_SECONDS))
+        except ResolutionUnavailable:
+            raise
+        except Exception:  # noqa: BLE001 - gaierror, UnicodeError, or anything odd
+            # Every failure to resolve is the same answer: no address to
+            # check, so nothing to connect to. An unexpected exception type
+            # must not escape as something callers do not handle.
             raise DestinationRefused("hostname did not resolve") from None
         addresses = []
         for entry in answers:
@@ -165,7 +256,7 @@ def resolve_destination(host: str, port: int, *, enforce: bool) -> list[IPAddres
     return addresses
 
 
-def validate_outbound_url(raw_url: str, *, field: str = "URL") -> str:
+def validate_outbound_url(raw_url: str, *, field: str = "URL", resolve: bool = True) -> str:
     """Returns the URL if this server may safely request it, else raises.
 
     Resolves the hostname, because a name is not a promise: `evil.test`
@@ -177,9 +268,13 @@ def validate_outbound_url(raw_url: str, *, field: str = "URL") -> str:
     bad URL immediately. It is not what keeps delivery safe — DNS can
     change afterwards — so delivery repeats it and pins the connection
     (see app/core/outbound_webhook_http.py).
+
+    `resolve=False` checks everything except DNS: scheme, metadata host
+    names and literal IPs. The delivery worker uses that form, because the
+    send itself resolves (bounded) and pins; a second lookup there only
+    added a slow, unbounded step to a shared sequential queue.
     """
-    settings = get_settings()
-    enforce = settings.environment == "production"
+    enforce = enforce_public_destinations()
 
     parsed = urlparse(raw_url)
 
@@ -210,6 +305,9 @@ def validate_outbound_url(raw_url: str, *, field: str = "URL") -> str:
             raise ValidationAPIError(f"{field} must be a public address, not an internal one")
         return raw_url
 
+    if not resolve:
+        return raw_url
+
     try:
         port = parsed.port or 443
     except ValueError:
@@ -217,6 +315,8 @@ def validate_outbound_url(raw_url: str, *, field: str = "URL") -> str:
 
     try:
         resolve_destination(host, port, enforce=True)
+    except ResolutionUnavailable:
+        raise ValidationAPIError(f"{field} could not be resolved. Check the hostname.") from None
     except DestinationRefused as exc:
         if exc.reason in ("hostname did not resolve", "unparseable DNS answer"):
             raise ValidationAPIError(f"{field} could not be resolved. Check the hostname.") from None

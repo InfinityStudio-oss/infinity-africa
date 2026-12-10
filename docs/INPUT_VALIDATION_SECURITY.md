@@ -59,6 +59,27 @@ WireServer (`168.63.129.16`). A refused destination is an ordinary failed
 attempt: same retries, same backoff, nothing sent. Tests:
 `apps/api/tests/test_outbound_webhook_ssrf.py`.
 
+Follow-ups from an independent review of that change:
+
+- **DNS lookups are bounded.** `getaddrinfo` has no timeout and the merchant
+  controls the name server. Each lookup now runs with a 5-second limit, at
+  most 2 in flight per hostname and 32 overall, so one merchant's dead name
+  server cannot stall anyone else's deliveries (the first version used a
+  shared 4-thread pool that it could fill). Saving a URL, the test send and
+  real deliveries all use the same bounded lookup; the delivery worker's
+  pre-check no longer does a second, unbounded lookup of its own.
+- **Rate limits** on saving the webhook URL (20/min per IP) and on test
+  sends (10/min per IP, 5/min per merchant).
+- **Sentry never sees the URL.** The httpx integration recorded every
+  outbound URL and its query string as a breadcrumb, which rode along on
+  later alerts. Breadcrumbs now keep only `scheme://host`, and any full URL
+  in event text is cut down the same way.
+- **Enforcement fails closed.** Checks are relaxed only when `ENVIRONMENT`
+  is `development` or `test`; any other value (a staging environment, a
+  typo) enforces.
+- `fec0::/10` (deprecated site-local) is refused; NAT64 stays refused on
+  purpose.
+
 Localhost still works outside production, deliberately, so local
 development is not broken.
 
