@@ -14,7 +14,6 @@ localhost is doing something reasonable. Without the override, every one
 of these would pass against the unfixed code.
 """
 
-import uuid
 from unittest.mock import patch
 
 import pytest
@@ -23,7 +22,10 @@ from app.config import get_settings
 from app.services.webhook_delivery import deliver_event
 from tests.factories import create_merchant
 
-_DELIVERY = "app.services.webhook_delivery.httpx.post"
+# The pinned client (app/core/outbound_webhook_http.py); patching it here
+# proves nothing was even attempted. Its own rebinding tests are in
+# tests/test_outbound_webhook_ssrf.py.
+_DELIVERY = "app.services.webhook_delivery.send_webhook_request"
 
 
 @pytest.fixture(autouse=True)
@@ -104,8 +106,18 @@ def test_a_withheld_target_stops_probing_at_the_attempt_limit(fake_client):
     assert statuses[-1] == "failed", "a non-public target must stop being retried"
 
 
-def test_a_public_target_still_delivers(fake_client):
+def test_a_public_target_still_delivers(fake_client, monkeypatch):
     """The guard must not break ordinary delivery."""
+    import socket
+
+    from app.core import url_safety
+
+    # Answered locally: no real DNS lookup in tests.
+    monkeypatch.setattr(
+        url_safety,
+        "_system_getaddrinfo",
+        lambda host, port, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port))],
+    )
     event = _event_for(fake_client, "https://example.com/hooks")
 
     with patch(_DELIVERY) as post:

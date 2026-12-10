@@ -69,14 +69,12 @@ def _exhaust(fake_client, merchant_id, *, attempts=5):
 
         return httpx.Response(500, request=httpx.Request("POST", url))
 
-    import httpx as _httpx
-
-    original = _httpx.post
-    _httpx.post = _fail
+    original = webhook_delivery.send_webhook_request
+    webhook_delivery.send_webhook_request = _fail
     try:
         return webhook_delivery.deliver_event(fake_client, {**event, "attempts": attempts - 1})
     finally:
-        _httpx.post = original
+        webhook_delivery.send_webhook_request = original
 
 
 # --- the suppression ---------------------------------------------------
