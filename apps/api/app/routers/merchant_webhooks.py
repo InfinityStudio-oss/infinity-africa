@@ -30,6 +30,7 @@ from app.auth import require_own_merchant_role
 from app.core.errors import ValidationAPIError
 from app.core.outbound_webhook_http import send_webhook_request
 from app.core.pagination import PaginationParams, build_page_meta, pagination_params
+from app.core.rate_limit import enforce_rate_limit, rate_limit
 from app.core.secret_box import decrypt_secret, encrypt_secret
 from app.core.url_safety import validate_outbound_url
 from app.database.session import get_supabase_admin
@@ -93,6 +94,10 @@ def get_webhook_config(
 def update_webhook_config(
     payload: WebhookConfigUpdate,
     membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_ADMIN_AND_DEVELOPER))],
+    # Saving resolves the merchant's hostname (validate_outbound_url), and
+    # the merchant controls that name server. Bounded per lookup, and now
+    # bounded in how often it can be asked for.
+    _rate_limit: Annotated[None, Depends(rate_limit(scope="webhook_config_update", limit=20, window_seconds=60))],
 ):
     client = get_supabase_admin()
 
@@ -155,7 +160,13 @@ def update_webhook_config(
 @router.post("/webhook-config/test", response_model=APIResponse[WebhookTestResult])
 def send_test_webhook(
     membership: Annotated[MerchantMembership, Depends(require_own_merchant_role(*_ADMIN_AND_DEVELOPER))],
+    _rate_limit: Annotated[None, Depends(rate_limit(scope="webhook_test_send", limit=10, window_seconds=60))],
 ):
+    # Each test send is a DNS lookup and an outbound request to a
+    # merchant-chosen host. Unlimited, it was a way to keep the platform's
+    # shared lookup capacity busy with a name server that never answers.
+    # Per merchant as well as per IP, so rotating addresses does not help.
+    enforce_rate_limit(scope="webhook_test_send_merchant", key=str(membership.merchant_id), limit=5, window_seconds=60)
     client = get_supabase_admin()
     merchant = get_by_id(client, "merchants", membership.merchant_id)
     webhook_url = merchant.get("webhook_url") if merchant else None

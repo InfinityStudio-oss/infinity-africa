@@ -165,3 +165,27 @@ def test_list_webhook_events_empty(fake_client):
 
     assert response.status_code == 200
     assert response.json()["data"] == []
+
+
+def test_send_test_webhook_is_rate_limited_per_merchant(fake_client, monkeypatch):
+    """Each test send is a DNS lookup and a request to a merchant-chosen
+    host; unlimited, it could keep the platform's lookup capacity busy."""
+    _merchant_id, user_id = _merchant_and_member(fake_client)
+    client.patch(
+        "/v1/merchant/webhook-config",
+        headers=auth_headers(user_id),
+        json={"webhook_url": "https://example.com/hooks/infinity", "regenerate_secret": True},
+    )
+    monkeypatch.setattr(
+        merchant_webhooks,
+        "send_webhook_request",
+        lambda url, **_kw: httpx.Response(200, request=httpx.Request("POST", url)),
+    )
+
+    statuses = [
+        client.post("/v1/merchant/webhook-config/test", headers=auth_headers(user_id)).status_code
+        for _ in range(6)
+    ]
+
+    assert statuses[:5] == [200] * 5
+    assert statuses[5] == 429

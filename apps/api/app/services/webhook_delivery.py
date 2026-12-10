@@ -262,31 +262,31 @@ def deliver_event(client: Client, event: dict) -> bool:
         )
         return False
 
-    # Re-resolved here, not only when the merchant saved the URL.
-    # validate_outbound_url's own docstring says it is a save-time check
-    # and that DNS can change afterwards; this is the other half. A host
-    # that resolved to a public address at save time can be repointed at
-    # 169.254.169.254 or a private range later, and without this the
-    # worker would post to whatever it now resolves to and record the
-    # status code, which is a usable oracle for what exists inside the
-    # network.
+    # Checked again at send time, not only when the merchant saved the URL:
+    # a host that was public then can be repointed at 169.254.169.254 or a
+    # private range later. Two layers:
     #
-    # This check alone left a race: httpx.post below resolved the name a
-    # second time to connect. send_webhook_request closes it - it resolves
-    # once more, refuses internal answers, and connects only to the address
-    # it validated (app/core/outbound_webhook_http.py). This check stays so
-    # a target that is plainly internal is withheld with no status code,
-    # exactly as before.
+    # - This check, without DNS: scheme, metadata host names and literal
+    #   IPs. A target that is plainly internal is withheld here, with no
+    #   status code recorded (a recorded status would be an oracle for what
+    #   exists inside the network).
+    # - send_webhook_request below: resolves once (bounded), refuses any
+    #   internal answer, and connects only to the address it validated
+    #   (app/core/outbound_webhook_http.py). That closes the DNS-rebinding
+    #   race; a refusal there also records no status code.
     #
-    # Deliberately on the same attempts ladder as every other failure
-    # rather than failing outright: DNS can be briefly wrong for innocent
-    # reasons, so a legitimate merchant does not lose the event, while an
-    # attacker still gets at most _MAX_ATTEMPTS probes per event.
+    # Both are on the same attempts ladder as every other failure rather
+    # than failing outright: DNS can be briefly wrong for innocent reasons,
+    # so a legitimate merchant does not lose the event, while an attacker
+    # still gets at most _MAX_ATTEMPTS probes per event.
     try:
-        validate_outbound_url(target_url, field="Webhook URL")
+        # resolve=False: scheme, metadata names and literal IPs only. The
+        # send below resolves (bounded) and pins; a lookup here as well was
+        # an unbounded step in front of every merchant's delivery.
+        validate_outbound_url(target_url, field="Webhook URL", resolve=False)
     except ValidationAPIError:
         logger.warning(
-            "webhook delivery withheld: target resolves to a non-public address event=%s attempt=%s",
+            "webhook delivery withheld: target is not a permitted address event=%s attempt=%s",
             event["id"],
             attempts,
         )

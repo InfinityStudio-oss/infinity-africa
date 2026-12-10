@@ -681,3 +681,28 @@ def test_collect_is_idempotent_on_retry(fake_client):
     assert first.status_code == second.status_code == 202
     assert first.json()["data"]["id"] == second.json()["data"]["id"]
     assert len(fake_client.table("collections")._table.rows) == 1
+
+
+def test_public_collect_is_rate_limited_like_the_other_pay_routes(fake_client):
+    """/collect sends a real push to a caller-chosen number and was the one
+    public payment route with no per-IP limit. An expired link is used so
+    no request ever reaches the (mock) provider: the limit applies first."""
+    merchant = create_merchant(fake_client)
+    merchant_id = uuid.UUID(merchant["id"])
+    admin_id = uuid.uuid4()
+    make_merchant_member(fake_client, merchant_id, admin_id, "MERCHANT_ADMIN")
+    link = _create_link(fake_client, merchant_id, admin_id)
+    _expire(fake_client, link["id"])
+
+    statuses = [
+        client.post(
+            f"/public/payment-links/{link['public_slug']}/collect",
+            headers={"Idempotency-Key": str(uuid.uuid4())},
+            json={"method": "STK_PUSH", "customer_phone": f"+25570000{i:04d}"},
+        ).status_code
+        for i in range(21)
+    ]
+
+    assert statuses[:20] == [409] * 20  # refused by the link, never sent
+    assert statuses[20] == 429
+    assert len(fake_client.table("collections")._table.rows) == 0

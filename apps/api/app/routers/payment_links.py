@@ -355,6 +355,13 @@ async def collect_payment_link(
     public_slug: str,
     payload: PaymentLinkCollectRequest,
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    # The only public payment route that had no limit. It sends a real
+    # mobile-money push (or creates a Selcom Checkout order for QR) to a
+    # number the caller chooses, and the per-customer push throttle only
+    # stops repeats to the SAME number - rotating numbers was unlimited,
+    # and the QR path has no number to throttle at all. Same bucket and
+    # numbers as /pay, /pay/checkout and /pay/wallet-push beside it.
+    _rate_limit: Annotated[None, Depends(rate_limit(scope="payment_link_pay", limit=20, window_seconds=60))],
 ):
     client = get_supabase_admin()
     link = execute_maybe_single(
