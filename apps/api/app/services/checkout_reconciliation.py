@@ -30,6 +30,7 @@ leave money movement pending, never to guess.
 
 import logging
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -398,6 +399,42 @@ async def resolve_checkout_collection_from_webhook_hint(
     return await _query_and_complete_checkout_collection(client, collection=collection, order_id=order_id)
 
 
+# How far past one batch the sweep looks for due rows, so that it can see
+# more than one merchant when a single merchant's backlog fills the head of
+# the queue. Bounded: one sweep still reads at most this many rows.
+_SCAN_BATCHES = 10
+
+
+def _share_batch_across_merchants(rows: list[dict], batch_size: int) -> list[dict]:
+    """Round-robin the due rows across merchants, then take the batch.
+
+    `rows` arrives oldest-due-first. Taking its head handed the whole batch
+    to whichever merchant had the most overdue payments: on 2026-12-11 one
+    merchant's ~1,000 unanswered pushes filled every sweep, and every other
+    merchant's payments waited behind them for up to an hour. Interleaving
+    gives every merchant with something due a slot in every sweep; a
+    merchant alone in the queue still gets the whole batch.
+
+    Order within a merchant is preserved, so its own payments are still
+    asked about oldest-due-first. Same shape as
+    app/services/webhook_delivery.py::_batch_fairly.
+    """
+    by_merchant: OrderedDict[str, list[dict]] = OrderedDict()
+    for row in rows:
+        by_merchant.setdefault(str(row.get("merchant_id")), []).append(row)
+    queues = list(by_merchant.values())
+    shared: list[dict] = []
+    depth = 0
+    while len(shared) < batch_size and any(depth < len(queue) for queue in queues):
+        for queue in queues:
+            if depth < len(queue):
+                shared.append(queue[depth])
+                if len(shared) == batch_size:
+                    break
+        depth += 1
+    return shared
+
+
 def _schedule_next_check(client: Client, row: dict, now: datetime) -> None:
     """Book when this collection may be asked about again.
 
@@ -452,15 +489,21 @@ async def reconcile_pending_checkout_collections(client: Client) -> dict:
     # Bounded, ordered oldest-due-first: a backlog drains in order rather
     # than letting whatever the database happened to return go first, and
     # one sweep can never make an unbounded number of provider calls.
-    rows = (
+    #
+    # The scan reads several batches' worth and then shares one batch
+    # across merchants (see _share_batch_across_merchants), so a single
+    # merchant's backlog cannot take every slot.
+    batch_size = settings.selcom_reconcile_batch_size
+    due_rows = (
         client.table("collections")
-        .select("id, checkout_order_id, status, created_at")
+        .select("id, merchant_id, checkout_order_id, status, created_at")
         .eq("status", "processing")
         .lte("next_check_at", now.isoformat())
         .order("next_check_at")
-        .limit(settings.selcom_reconcile_batch_size)
+        .limit(batch_size * _SCAN_BATCHES)
         .execute()
     ).data or []
+    rows = _share_batch_across_merchants(due_rows, batch_size)
     pending_with_order = [row for row in rows if row.get("checkout_order_id")]
     # Logged every sweep, even 0/0 — the point is being able to tell from
     # Railway logs alone whether the sweep ran and what it found, without

@@ -424,3 +424,47 @@ def test_refresh_status_noop_when_no_method_chosen_yet(fake_client, monkeypatch)
     )
     assert response.status_code == 200, response.text
     assert response.json()["data"]["status"] == "created"
+
+
+# --- Per-merchant creation limit (2026-12-11) -----------------------------------------
+
+
+def _push(raw_key: str, merchant_id: uuid.UUID, phone: str):
+    return client.post(
+        "/v1/collections/wallet-push",
+        headers=_headers(raw_key),
+        json={"merchant_id": str(merchant_id), "amount": 1000, "phone": phone, "reference": str(uuid.uuid4())},
+    )
+
+
+def test_a_merchant_limit_caps_the_merchant_across_all_of_its_keys(fake_client, monkeypatch):
+    merchant_id, first_key = _merchant_and_key(fake_client, monkeypatch)
+    second_key, _ = make_api_key(fake_client, merchant_id)
+    monkeypatch.setattr(get_settings(), "collection_create_merchant_limits_raw", f"{merchant_id}:2")
+
+    assert _push(first_key, merchant_id, "255747730271").status_code == 202
+    assert _push(second_key, merchant_id, "255747730272").status_code == 202
+
+    third = _push(first_key, merchant_id, "255747730273")
+    assert third.status_code == 429, "a second API key was a way round the merchant's limit"
+    assert int(third.headers["Retry-After"]) >= 1
+
+
+def test_a_merchant_limit_does_not_touch_other_merchants(fake_client, monkeypatch):
+    limited_id, _ = _merchant_and_key(fake_client, monkeypatch)
+    other_id, other_key = _merchant_and_key(fake_client, monkeypatch)
+    monkeypatch.setattr(get_settings(), "collection_create_merchant_limits_raw", f"{limited_id}:1")
+
+    for index in range(3):
+        assert _push(other_key, other_id, f"25574773028{index}").status_code == 202
+
+
+def test_merchant_limits_skip_malformed_entries_instead_of_failing():
+    from app.config.settings import Settings
+
+    merchant = uuid.uuid4()
+    settings = Settings(
+        COLLECTION_CREATE_MERCHANT_LIMITS=f" {merchant}:15 , not-a-uuid:5, {uuid.uuid4()}:abc, {uuid.uuid4()}:0,"
+    )
+
+    assert settings.collection_create_merchant_limits == {str(merchant): 15}

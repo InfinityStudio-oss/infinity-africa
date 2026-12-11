@@ -1,5 +1,6 @@
 import json
 import logging
+import uuid
 from decimal import Decimal
 from functools import lru_cache
 
@@ -95,6 +96,51 @@ class Settings(BaseSettings):
     # 60 is still our own guess (docs/DIRECT_WALLET_PUSH_PARTNER_INTEGRATION.md).
     collection_create_max_per_minute_per_ip: int = 60
     collection_create_max_per_minute_per_key: int = 30
+    # Per-merchant caps, on top of the per-key one, for a merchant whose
+    # volume has to be held below the general allowance -- a new
+    # integration being ramped up, or one that has flooded us before. On
+    # 2026-12-11 one new merchant sent ~22 pushes a minute (under the
+    # per-key 30) with heavy same-customer retries, and the reconciliation
+    # work it created saturated the shared Selcom budget for every other
+    # merchant. Keyed on the merchant, not the key, so opening a second key
+    # does not double it.
+    #
+    # Format: "<merchant uuid>:<per minute>", comma-separated, e.g.
+    #   COLLECTION_CREATE_MERCHANT_LIMITS=3f1c...e2:15,9a0b...44:5
+    # Plain text rather than JSON for the same reason as CORS_ORIGINS.
+    # A malformed entry is logged and skipped, never fatal -- see
+    # _tolerate_human_booleans for what a fatal settings typo cost once.
+    # Like every limit here it is counted per process.
+    collection_create_merchant_limits_raw: str = Field(
+        default="", validation_alias="COLLECTION_CREATE_MERCHANT_LIMITS"
+    )
+
+    @property
+    def collection_create_merchant_limits(self) -> dict[str, int]:
+        limits: dict[str, int] = {}
+        for entry in (self.collection_create_merchant_limits_raw or "").split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            merchant, _, limit = entry.rpartition(":")
+            try:
+                parsed_limit = int(limit.strip())
+                merchant_key = str(uuid.UUID(merchant.strip()))
+            except ValueError:
+                logging.getLogger(__name__).error(
+                    "ignoring malformed COLLECTION_CREATE_MERCHANT_LIMITS entry %r", entry
+                )
+                continue
+            if parsed_limit < 1:
+                # 0 is not "blocked": the limiter cannot compute a
+                # Retry-After from an empty window. Suspend the merchant's
+                # API access instead.
+                logging.getLogger(__name__).error(
+                    "ignoring COLLECTION_CREATE_MERCHANT_LIMITS entry below 1 %r", entry
+                )
+                continue
+            limits[merchant_key] = parsed_limit
+        return limits
     # GET /v1/collections/recovery/{recovery_reference}: a billing
     # backend looking up one customer's payment. Read-only and cheap, but
     # capped so a key cannot be used to sweep the reference space.
@@ -558,6 +604,13 @@ class Settings(BaseSettings):
     # enable_auto_reconciliation: that flag is a kill switch for provider
     # polling, and webhook delivery is outbound to merchants, not Selcom.
     webhook_delivery_interval_seconds: int = 0
+    # How many merchants' webhooks one sweep sends to at the same time.
+    # Each merchant's own events still go one at a time and in order; this
+    # only stops one slow receiver from holding up everybody else's
+    # (2026-12-11: a merchant whose endpoint stopped answering pushed every
+    # other merchant's delivery lag to six minutes). 1 restores the old
+    # strictly sequential sweep.
+    webhook_delivery_concurrency: int = 4
 
     # --- Merchant SMS (OasisTech BulkSMS) ---------------------------------
     #
