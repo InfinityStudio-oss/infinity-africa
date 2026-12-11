@@ -31,7 +31,6 @@ import {
   updateAdminPayoutTariff,
   createAdminSmsCampaign,
   deleteAdminSmsCampaign,
-  dryRunAdminSms,
   duplicateAdminSmsCampaign,
   getAdminMerchantNotificationSettings,
   previewAdminSms,
@@ -243,10 +242,6 @@ export async function retrySmsMessageAction(messageId: string): Promise<SmsActio
     await retryAdminSmsMessage(messageId);
     return "Requeued.";
   });
-}
-
-export async function dryRunSmsAction(input: { body: string; merchantIds: string[] | null }) {
-  return dryRunAdminSms({ body: input.body, merchant_ids: input.merchantIds });
 }
 
 export async function previewSmsAction(input: { body: string; merchantIds: string[] | null }) {

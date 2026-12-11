@@ -41,7 +41,7 @@ from app.schemas.auth import AuthenticatedUser
 from app.schemas.common import APIResponse
 from app.services.audit import write_audit_log
 from app.services.security_alerts import mask_phone
-from app.services.sms_provider import SmsNotConfigured, send_sms
+from app.services.sms_provider import MAX_PARTS, SmsNotConfigured, send_sms
 from app.services.sms_text import message_cost, render_new_merchant_admin
 
 logger = logging.getLogger("infinity.admin.diagnostics")
@@ -197,7 +197,7 @@ _REPORTED_SETTINGS = (
     "webhook_delivery_interval_seconds",
     "require_super_admin_mfa",
     "cache_enabled",
-    "oasis_sms_enabled",
+    "upesi_sms_enabled",
     # Super Admin alerts. Reported because "configured" and "working" look
     # identical from the outside until a merchant happens to register or a
     # withdrawal happens to wait - and on a quiet night that is hours
@@ -352,13 +352,16 @@ def test_super_admin_sms(
     misspelled one, a number that will not normalise, or a template that
     has grown to two segments.
 
-    **dry_run** - asks Oasis to validate the message without sending it.
-    Proves the API key, the sender ID and the number format are accepted,
-    and returns the provider's own segment count and whether there are
-    enough credits. Still sends nothing and charges nothing.
+    **dry_run** - kept for compatibility, and now a LOCAL check only.
+    Upesi SMS documents no dry-run endpoint, so this never contacts the
+    provider: it reports the same local facts as preview plus whether the
+    API key and sender ID are configured and the message fits Upesi's
+    5-part limit. It does NOT prove the key works, the sender ID is
+    approved or that there are credits - only a real send can.
 
     **send** - one real message to the configured operator number. The
-    only step that reaches a handset, and the only one that costs.
+    only step that reaches the provider, and the only one that costs.
+    Upesi accepting it ("queued") is not proof the handset received it.
 
     Super Admin only, inheriting whatever MFA require_super_admin
     enforces, rate limited to three calls in five minutes, and audited.
@@ -380,7 +383,7 @@ def test_super_admin_sms(
                 "super_admin_sms_enabled",
                 "super_admin_sms_new_merchant_enabled",
                 "super_admin_sms_withdrawal_request_enabled",
-                "oasis_sms_enabled",
+                "upesi_sms_enabled",
             )
         },
         "recipients_configured": len(numbers),
@@ -388,7 +391,7 @@ def test_super_admin_sms(
         # often pasted into a chat; the full operator number has no reason
         # to travel that way.
         "recipients": [mask_phone(n) for n in numbers],
-        "sender_id": settings.oasis_sms_sender_id or None,
+        "sender_id": settings.upesi_sms_sender_id or None,
     }
 
     # The real template, with a name that cannot be mistaken for a real
@@ -414,6 +417,18 @@ def test_super_admin_sms(
         report["result"] = "preview only - nothing was sent to the provider"
         return APIResponse(data=report)
 
+    if payload.mode == "dry_run":
+        report["local_checks"] = {
+            "api_key_configured": bool(settings.upesi_sms_api_key),
+            "sender_id_configured": bool(settings.upesi_sms_sender_id),
+            "within_provider_part_limit": cost["segments"] <= MAX_PARTS,
+        }
+        report["result"] = (
+            "local check only - Upesi has no dry-run, so the provider was not contacted. "
+            "Key validity, sender approval and credits are NOT verified by this."
+        )
+        return APIResponse(data=report)
+
     write_audit_log(
         get_supabase_admin(),
         actor_id=admin.id,
@@ -428,10 +443,11 @@ def test_super_admin_sms(
     try:
         result = send_sms(
             to=normalised,
-            sender=settings.oasis_sms_sender_id,
+            sender=settings.upesi_sms_sender_id,
             message=sample,
+            # A one-off manual test, so a fresh reference is correct here:
+            # this endpoint never retries, it is called again by a person.
             idempotency_key=f"ipay-admin-test-{uuid.uuid4().hex}",
-            dry_run=payload.mode == "dry_run",
         )
     except SmsNotConfigured as exc:
         report["result"] = f"provider not configured: {exc}"
@@ -440,16 +456,17 @@ def test_super_admin_sms(
     report["provider"] = {
         "outcome": result.outcome,
         "status_code": result.status_code,
-        "segments": result.segments,
-        "credits_required": result.credits_required,
-        "enough_credits": result.enough_credits,
-        # Provider error text can echo the request; it is reported because
-        # an operator needs it, and it never contains our credentials.
+        "status": result.provider_status,
+        "credits": result.credits_used,
+        # Our own wording for an allowlisted code - never the provider's
+        # text, which can echo the request.
+        "error_code": result.error_code,
         "error": result.error,
     }
     report["result"] = (
-        "dry run accepted by the provider - nothing was sent"
-        if payload.mode == "dry_run"
-        else f"message handed to the provider ({result.outcome})"
+        f"accepted by the provider ({result.provider_status or 'queued'}) - "
+        "delivery to the handset is not confirmed"
+        if result.outcome in ("accepted", "duplicate")
+        else f"not accepted by the provider ({result.outcome})"
     )
     return APIResponse(data=report)

@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
+from app.core.errors import ValidationAPIError
 from app.main import app
 from app.services.sms_campaigns import (
     EXCLUDED_DUPLICATE_NUMBER,
@@ -36,16 +37,14 @@ from tests.factories import (
 )
 
 client = TestClient(app)
-_SECRET = "test-callback-secret-not-real"
 
 
 @pytest.fixture(autouse=True)
 def _sms_on(monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", TEST_JWT_SECRET)
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
-    monkeypatch.setenv("OASIS_SMS_API_KEY", "test-key-not-real")
-    monkeypatch.setenv("OASIS_SMS_WEBHOOK_SECRET", _SECRET)
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_API_KEY", "test-key-not-real")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -246,6 +245,22 @@ def test_dispatch_freezes_one_message_per_recipient(fake_client):
     assert all(m["status"] == "queued" for m in queued)
 
 
+def test_a_campaign_longer_than_the_provider_allows_is_refused(fake_client):
+    """Upesi refuses more than 5 parts. Queuing it would only produce one
+    failed row per recipient."""
+    _merchant(fake_client, "Alpha", "255712000019")
+    draft = create_draft(
+        fake_client, title="Long", body="x" * 800, created_by=uuid.uuid4(), filters={}
+    )
+
+    with pytest.raises(ValidationAPIError, match="5 SMS parts"):
+        dispatch_campaign(
+            fake_client, campaign_id=uuid.UUID(draft["id"]), dispatched_by=uuid.uuid4()
+        )
+
+    assert _messages(fake_client) == []
+
+
 def test_a_second_send_click_queues_nothing_more(fake_client):
     """A double-submitting button, a retried request, an impatient
     operator - all the same thing, and all refused."""
@@ -319,7 +334,9 @@ def test_the_settings_endpoint_never_returns_key_material(fake_client):
 
     assert body["api_key_configured"] is True
     assert "test-key-not-real" not in json.dumps(body)
-    assert _SECRET not in json.dumps(body)
+    # Upesi has no documented delivery callback; the settings say so.
+    assert body["delivery_status_available"] is False
+    assert "callback_secret_configured" not in body
 
 
 def test_the_message_list_masks_phone_numbers(fake_client):
@@ -343,115 +360,53 @@ def test_the_message_list_masks_phone_numbers(fake_client):
     assert rows[0]["recipient_phone"] == "2557****5678"
 
 
-# --- provider callbacks ------------------------------------------------
+# --- no provider callback ----------------------------------------------
+#
+# The previous provider's HMAC callback (/v1/sms/callbacks/oasis) was
+# removed with the move to Upesi SMS, which documents no delivery callback
+# and no way to verify one. These prove it is gone and that nothing else
+# accepts an unsigned delivery report in its place.
 
 
-def _signed(body: dict, *, secret=_SECRET, event="sms.delivered", event_id="evt-1"):
-    raw = json.dumps(body).encode()
-    return raw, {
-        "X-BulkSMS-Signature": hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest(),
-        "X-BulkSMS-Event": event,
-        "X-BulkSMS-Event-Id": event_id,
-        "Content-Type": "application/json",
-    }
-
-
-def _message(fake_client, *, log_id="log-1", status="sent"):
+def _message(fake_client, *, status="pending"):
     merchant = _merchant(fake_client, "Alpha", f"25571200{uuid.uuid4().int % 10000:04d}")
     return fake_client.seed(
         "sms_messages",
         {
             "merchant_id": merchant["id"],
-            "purpose": "collection_alert",
+            "purpose": "withdrawal_complete",
             "recipient_phone": "255712000099",
             "sender_id": "INFINITYPAY",
             "body": "x",
             "status": status,
-            "provider_sms_log_id": log_id,
-            "idempotency_key": f"ipay-c-{uuid.uuid4().hex}",
+            "provider_ref": "msg_abc",
+            "idempotency_key": f"ipay-d-{uuid.uuid4().hex}",
         },
     )
 
 
-def test_a_valid_callback_is_accepted(fake_client):
-    _message(fake_client, log_id="log-7")
-    raw, headers = _signed({"sms_log_id": "log-7"}, event_id="evt-7")
+@pytest.mark.parametrize(
+    "path",
+    ["/v1/sms/callbacks/oasis", "/v1/sms/callbacks/upesi", "/v1/sms/callbacks"],
+)
+def test_no_sms_callback_route_exists(fake_client, path):
+    message = _message(fake_client)
+    raw = json.dumps({"message_id": "msg_abc", "status": "delivered"}).encode()
+    signature = hmac.new(b"anything", raw, hashlib.sha256).hexdigest()
 
-    response = client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
-    assert response.status_code == 200
-    assert response.json()["data"]["status"] == "accepted"
-
-
-def test_an_invalid_signature_is_rejected(fake_client):
-    _message(fake_client, log_id="log-8")
-    raw, headers = _signed({"sms_log_id": "log-8"}, secret="wrong-secret", event_id="evt-8")
-
-    response = client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
-    assert response.status_code == 422
-    assert fake_client.table("sms_provider_events")._table.rows == []
-
-
-def test_a_repeated_event_id_is_acknowledged_once(fake_client):
-    """The provider retries at 1min, 5min, 30min, 2h and 12h, so the same
-    event arrives repeatedly by design."""
-    _message(fake_client, log_id="log-9")
-    raw, headers = _signed({"sms_log_id": "log-9"}, event_id="evt-9")
-
-    first = client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-    second = client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
-    assert first.json()["data"]["status"] == "accepted"
-    assert second.json()["data"]["status"] == "duplicate"
-    assert len(fake_client.table("sms_provider_events")._table.rows) == 1
-
-
-def test_a_callback_for_an_unknown_message_is_still_stored(fake_client):
-    """Callbacks can overtake the send response. Storing the event means
-    nothing is lost when the row does not exist yet."""
-    raw, headers = _signed({"sms_log_id": "not-saved-yet"}, event_id="evt-10")
-
-    response = client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
-    assert response.status_code == 200
-    assert len(fake_client.table("sms_provider_events")._table.rows) == 1
-
-
-def test_an_older_event_does_not_overwrite_newer_state(fake_client):
-    """The provider retries for up to 12 hours, so a stale 'pending' can
-    easily arrive after the 'failed' that superseded it."""
-    message = _message(fake_client, log_id="log-11")
-    raw, headers = _signed({"sms_log_id": "log-11"}, event="sms.failed", event_id="evt-11a")
-    client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
-    raw2, headers2 = _signed({"sms_log_id": "log-11"}, event="sms.pending", event_id="evt-11b")
-    client.post("/v1/sms/callbacks/oasis", content=raw2, headers=headers2)
-
-    saved = next(
-        r for r in fake_client.table("sms_messages")._table.rows if r["id"] == message["id"]
+    response = client.post(
+        path,
+        content=raw,
+        headers={"Content-Type": "application/json", "X-BulkSMS-Signature": signature},
     )
-    assert saved["status"] == "failed"
 
-
-def test_callbacks_are_refused_when_no_secret_is_configured(fake_client, monkeypatch):
-    """An endpoint whose job is to accept unauthenticated POSTs must fail
-    closed when it cannot tell a real caller from anyone."""
-    monkeypatch.setenv("OASIS_SMS_WEBHOOK_SECRET", "")
-    get_settings.cache_clear()
-    raw, headers = _signed({"sms_log_id": "log-12"}, event_id="evt-12")
-
-    response = client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
-    assert response.status_code == 422
-
-
-def test_a_callback_never_changes_a_payment(fake_client):
-    message = _message(fake_client, log_id="log-13")
-    raw, headers = _signed({"sms_log_id": "log-13"}, event="sms.failed", event_id="evt-13")
-
-    client.post("/v1/sms/callbacks/oasis", content=raw, headers=headers)
-
+    assert response.status_code in (404, 405)
+    saved = next(r for r in fake_client.table("sms_messages")._table.rows if r["id"] == message["id"])
+    assert saved["status"] == "pending", "an unsigned report must never mark anything delivered"
     for table in ("transactions", "collections", "ledger_entries", "ledger_accounts"):
         assert fake_client.table(table)._table.rows == []
-    assert message["merchant_id"]
+
+
+def test_the_app_registers_no_sms_callback_route():
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert not any(p.startswith("/v1/sms/") for p in paths)

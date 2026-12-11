@@ -32,7 +32,7 @@ const LABELS: Record<string, string> = {
   webhook_delivery_interval_seconds: "Webhook delivery interval (s)",
   require_super_admin_mfa: "Require Super Admin 2FA",
   cache_enabled: "Cache enabled",
-  oasis_sms_enabled: "SMS enabled",
+  upesi_sms_enabled: "SMS enabled",
 };
 
 function renderValue(value: EffectiveSettingsReport["settings"][string]["value"]) {

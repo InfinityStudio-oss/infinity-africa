@@ -28,6 +28,7 @@ from app.config import get_settings
 from app.core.errors import ConflictError, NotFoundError, ValidationAPIError
 from app.core.time import utc_now_iso
 from app.services.sms_messages import resolve_recipient
+from app.services.sms_provider import MAX_PARTS
 from app.services.sms_text import message_cost
 
 logger = logging.getLogger("infinity.sms")
@@ -121,8 +122,9 @@ def preview_campaign(client: Client, *, body: str, merchant_ids: list[str] | Non
     does not, how many parts it is and what we think that costs.
 
     The credit figure is our own estimate from the rendered text. It is
-    labelled as an estimate everywhere it appears because the provider's
-    dry run is the only thing that confirms a price.
+    labelled as an estimate everywhere it appears: Upesi has no dry-run or
+    quote endpoint, so nothing confirms a price before a real send. This
+    never calls the provider.
     """
     resolved = resolve_recipients(client, merchant_ids=merchant_ids)
     cost = message_cost(body)
@@ -142,7 +144,7 @@ def preview_campaign(client: Client, *, body: str, merchant_ids: list[str] | Non
         # price changes without a deploy, and a hardcoded figure silently
         # becomes a lie. Nothing financial reads this.
         "estimated_cost_tzs": str(
-            Decimal(cost["segments"] * count) * get_settings().oasis_sms_credit_cost_tzs
+            Decimal(cost["segments"] * count) * get_settings().upesi_sms_estimated_credit_cost_tzs
         ),
         "estimate_only": True,
     }
@@ -226,8 +228,17 @@ def dispatch_campaign(client: Client, *, campaign_id: uuid.UUID, dispatched_by: 
         raise ConflictError("This announcement has already been sent.")
 
     settings = get_settings()
-    if not settings.oasis_sms_sender_id:
+    if not settings.upesi_sms_sender_id:
         raise ValidationAPIError("No approved sender ID is configured, so nothing can be sent.")
+
+    # Upesi refuses anything over 5 parts (too_long). Queuing it would only
+    # produce one failed row per recipient, so it is refused here while the
+    # campaign is still an editable draft.
+    if message_cost(campaign.get("body") or "")["segments"] > MAX_PARTS:
+        raise ValidationAPIError(
+            f"This message is longer than {MAX_PARTS} SMS parts, which the provider refuses. "
+            "Shorten it before sending."
+        )
 
     claimed = (
         client.table("sms_campaigns")
@@ -252,7 +263,7 @@ def dispatch_campaign(client: Client, *, campaign_id: uuid.UUID, dispatched_by: 
             "purpose": "announcement",
             "campaign_id": str(campaign_id),
             "recipient_phone": recipient["phone"],
-            "sender_id": settings.oasis_sms_sender_id,
+            "sender_id": settings.upesi_sms_sender_id,
             "body": campaign["body"],
             "status": "queued",
             "next_attempt_at": utc_now_iso(),

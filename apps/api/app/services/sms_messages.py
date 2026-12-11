@@ -199,7 +199,7 @@ def _skip(
             "merchant_id": str(merchant_id),
             "purpose": purpose,
             "recipient_phone": "",
-            "sender_id": get_settings().oasis_sms_sender_id or "-",
+            "sender_id": get_settings().upesi_sms_sender_id or "-",
             "body": "",
             "status": "skipped",
             "skipped_reason": reason,
@@ -225,11 +225,11 @@ def enqueue_welcome_sms(client: Client, *, merchant_id: uuid.UUID) -> dict | Non
     """
     try:
         settings = get_settings()
-        if not settings.oasis_sms_enabled or not settings.oasis_sms_welcome_enabled:
+        if not settings.upesi_sms_enabled or not settings.upesi_sms_welcome_enabled:
             return None
 
         key = _idempotency_key("w", merchant_id)
-        if not settings.oasis_sms_sender_id:
+        if not settings.upesi_sms_sender_id:
             return _skip(client, merchant_id, "welcome", key, SKIP_NO_SENDER)
 
         phone, skip_reason = resolve_recipient(client, merchant_id)
@@ -242,7 +242,7 @@ def enqueue_welcome_sms(client: Client, *, merchant_id: uuid.UUID) -> dict | Non
         return _insert(
             client,
             {
-                **_base_row(merchant_id, "welcome", phone, settings.oasis_sms_sender_id, body),
+                **_base_row(merchant_id, "welcome", phone, settings.upesi_sms_sender_id, body),
                 "idempotency_key": key,
             },
         )
@@ -275,7 +275,7 @@ def enqueue_withdrawal_complete_sms(
     """
     try:
         settings = get_settings()
-        if not settings.oasis_sms_enabled or not settings.oasis_sms_withdrawal_enabled:
+        if not settings.upesi_sms_enabled or not settings.upesi_sms_withdrawal_enabled:
             return None
 
         # The message opens "Imethibitishwa" (confirmed) and carries the
@@ -291,7 +291,7 @@ def enqueue_withdrawal_complete_sms(
         key = _idempotency_key("d", disbursement_id)
         extra = {"disbursement_id": str(disbursement_id)}
 
-        if not settings.oasis_sms_sender_id:
+        if not settings.upesi_sms_sender_id:
             return _skip(client, merchant_id, "withdrawal_complete", key, SKIP_NO_SENDER, **extra)
 
         phone, skip_reason = resolve_recipient(client, merchant_id)
@@ -350,7 +350,7 @@ def enqueue_withdrawal_complete_sms(
             client,
             {
                 **_base_row(
-                    merchant_id, "withdrawal_complete", phone, settings.oasis_sms_sender_id, body
+                    merchant_id, "withdrawal_complete", phone, settings.upesi_sms_sender_id, body
                 ),
                 "idempotency_key": key,
                 "disbursement_id": str(disbursement_id),
@@ -413,7 +413,7 @@ def _admin_rows(
     withdrawal.
     """
     settings = get_settings()
-    sender = settings.oasis_sms_sender_id or "-"
+    sender = settings.upesi_sms_sender_id or "-"
     numbers = settings.super_admin_sms_numbers
     if not numbers:
         key = _admin_idempotency_key(purpose, anchor, "")
