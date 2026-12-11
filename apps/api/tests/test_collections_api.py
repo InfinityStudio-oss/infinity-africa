@@ -468,3 +468,31 @@ def test_merchant_limits_skip_malformed_entries_instead_of_failing():
     )
 
     assert settings.collection_create_merchant_limits == {str(merchant): 15}
+
+
+def test_a_merchant_limit_also_covers_the_older_push_endpoints(fake_client, monkeypatch):
+    """The cap must not be escapable by switching to /v1/collections/stk-push."""
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    monkeypatch.setattr(get_settings(), "collection_create_merchant_limits_raw", f"{merchant_id}:1")
+
+    assert _push(raw_key, merchant_id, "255747730291").status_code == 202
+    legacy = client.post(
+        "/v1/collections/stk-push",
+        headers=_headers(raw_key),
+        json={"merchant_id": str(merchant_id), "amount": 1000, "customer_phone": "255747730292"},
+    )
+    assert legacy.status_code == 429, legacy.text
+
+
+def test_a_request_refused_by_the_merchant_cap_does_not_spend_a_key_slot(fake_client, monkeypatch):
+    from app.core.rate_limit import _limiter
+
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    monkeypatch.setattr(get_settings(), "collection_create_merchant_limits_raw", f"{merchant_id}:1")
+
+    assert _push(raw_key, merchant_id, "255747730293").status_code == 202
+    for index in range(3):
+        assert _push(raw_key, merchant_id, f"25574773030{index}").status_code == 429
+
+    key_hits = [len(hits) for bucket, hits in _limiter._hits.items() if bucket.startswith("collection_create_caller:")]
+    assert key_hits == [1]

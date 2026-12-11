@@ -37,6 +37,7 @@ from app.services.audit import write_audit_log
 from app.services.collections import initiate_collection, initiate_dynamic_qr_collection
 from app.services.crud import get_for_merchant, list_for_merchant
 from app.services.idempotency import run_idempotent
+from app.services.merchant_create_limit import enforce_merchant_create_limit
 from app.services.payment_links import validate_payment_link_for_collection
 from app.services.webhook_status import (
     apply_webhook_status,
@@ -80,6 +81,7 @@ async def _create_push_collection(
     require_collections_enabled()
     authorize_merchant_action(caller, payload.merchant_id, *_DASHBOARD_ROLES)
     require_api_key_scope(caller, "collections:write")
+    enforce_merchant_create_limit(payload.merchant_id)
     client = get_supabase_admin()
 
     await validate_payment_link_for_collection(
@@ -181,6 +183,7 @@ async def create_dynamic_qr_collection(
     require_collections_enabled()
     authorize_merchant_action(caller, payload.merchant_id, *_DASHBOARD_ROLES)
     require_api_key_scope(caller, "collections:write")
+    enforce_merchant_create_limit(payload.merchant_id)
     client = get_supabase_admin()
 
     await validate_payment_link_for_collection(

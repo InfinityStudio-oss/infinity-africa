@@ -85,7 +85,7 @@ def test_a_pending_event_is_posted_to_the_merchants_url(fake_client):
     with patch(_DELIVERY, return_value=_Response(200)) as post:
         summary = deliver_pending_webhooks(fake_client)
 
-    assert summary == {"due": 1, "delivered": 1, "failed": 0, "deferred": 0}
+    assert summary == {"due": 1, "delivered": 1, "failed": 0, "skipped": 0}
     assert post.call_args.args[0] == "https://merchant.example.com/hooks"
 
 
@@ -619,7 +619,7 @@ def test_the_sweep_does_not_block_the_event_loop():
 
     def _slow_sweep(_client):
         time.sleep(0.4)  # stands in for real network latency
-        return {"due": 1, "delivered": 1, "failed": 0, "deferred": 0}
+        return {"due": 1, "delivered": 1, "failed": 0, "skipped": 0}
 
     async def _check():
         ticks = 0
@@ -775,25 +775,41 @@ def test_a_merchants_own_events_are_still_delivered_oldest_first(fake_client):
 # --- One receiver cannot hold up the queue (2026-12-11) ---------------------
 
 
-def test_a_failing_receiver_defers_its_remaining_events_without_spending_their_retries(fake_client):
+def test_a_receiver_that_gives_no_answer_is_not_sent_the_rest_but_they_still_count(fake_client):
+    """No answer at all: the rest of that host's events are not sent this
+    sweep, but each is counted as an attempt, so the backoff and give-up
+    schedule is unchanged and a dead receiver's queue still drains."""
     merchant = _merchant(fake_client)
     first = _event(fake_client, merchant)
-    second = _event(fake_client, merchant)
-    third = _event(fake_client, merchant)
+    later = [_event(fake_client, merchant), _event(fake_client, merchant)]
 
-    with patch(_DELIVERY, return_value=_Response(500)) as send:
+    with patch(_DELIVERY, side_effect=httpx.ConnectTimeout("no answer")) as send:
         summary = deliver_pending_webhooks(fake_client)
 
-    assert send.call_count == 1, "a receiver that just failed was sent more events in the same sweep"
-    assert summary == {"due": 3, "delivered": 0, "failed": 1, "deferred": 2}
-    assert _row(fake_client, first["id"])["attempts"] == 1
-    for event in (second, third):
+    assert send.call_count == 1, "a receiver that just gave no answer was sent more events in the same sweep"
+    assert summary == {"due": 3, "delivered": 0, "failed": 1, "skipped": 2}
+    for event in [first, *later]:
         row = _row(fake_client, event["id"])
-        assert row["attempts"] == 0, "a deferred event lost one of its retries without being sent"
-        assert row["status"] == "pending"
+        assert row["attempts"] == 1
+        assert row["status"] == "retrying"
+        assert row["response_status_code"] is None
 
 
-def test_one_merchants_failing_endpoint_does_not_stop_another_merchants_deliveries(fake_client):
+def test_a_payload_the_receiver_rejects_does_not_hold_back_the_next_one(fake_client):
+    merchant = _merchant(fake_client)
+    rejected = _event(fake_client, merchant)
+    accepted = _event(fake_client, merchant)
+    responses = iter([_Response(500), _Response(200)])
+
+    with patch(_DELIVERY, side_effect=lambda *_a, **_k: next(responses)):
+        summary = deliver_pending_webhooks(fake_client)
+
+    assert summary == {"due": 2, "delivered": 1, "failed": 1, "skipped": 0}
+    assert _row(fake_client, rejected["id"])["status"] == "retrying"
+    assert _row(fake_client, accepted["id"])["status"] == "delivered"
+
+
+def test_one_unreachable_receiver_does_not_stop_another_merchants_deliveries(fake_client):
     broken = _merchant(fake_client, url="https://broken.example.com/hooks")
     healthy = _merchant(fake_client, url="https://healthy.example.com/hooks")
     for _ in range(2):
@@ -801,12 +817,42 @@ def test_one_merchants_failing_endpoint_does_not_stop_another_merchants_deliveri
         _event(fake_client, healthy)
 
     def _by_receiver(url, *_args, **_kwargs):
-        return _Response(500 if "broken" in url else 200)
+        if "broken" in url:
+            raise httpx.ConnectTimeout("no answer")
+        return _Response(200)
 
     with patch(_DELIVERY, side_effect=_by_receiver):
         summary = deliver_pending_webhooks(fake_client)
 
-    assert summary == {"due": 4, "delivered": 2, "failed": 1, "deferred": 1}
+    assert summary == {"due": 4, "delivered": 2, "failed": 1, "skipped": 1}
+
+
+def test_merchants_sharing_a_receiving_host_are_never_sent_to_at_the_same_time(fake_client):
+    """Outbound DNS refuses a third concurrent lookup for one host, so a
+    host must only ever have one delivery in flight."""
+    import threading
+    import time
+
+    for index in range(4):
+        _event(fake_client, _merchant(fake_client, url=f"https://billing.example.com/hooks/{index}"))
+
+    lock = threading.Lock()
+    state = {"in_flight": 0, "peak": 0}
+
+    def _slow(*_args, **_kwargs):
+        with lock:
+            state["in_flight"] += 1
+            state["peak"] = max(state["peak"], state["in_flight"])
+        time.sleep(0.05)
+        with lock:
+            state["in_flight"] -= 1
+        return _Response(200)
+
+    with patch(_DELIVERY, side_effect=_slow):
+        summary = deliver_pending_webhooks(fake_client)
+
+    assert summary["delivered"] == 4
+    assert state["peak"] == 1
 
 
 def test_concurrency_of_one_keeps_the_sweep_sequential(fake_client, monkeypatch):
