@@ -68,6 +68,7 @@ from app.services.manual_ussd import (
     manual_ussd_eligible,
     next_action_for_collection,
 )
+from app.services.merchant_create_limit import enforce_merchant_create_limit
 from app.services.payment_links import build_public_url, generate_public_slug
 from app.services.sandbox_collections import execute_sandbox_collection
 from app.services.selcompesa_push import execute_selcompesa_push_collection
@@ -157,24 +158,15 @@ def _enforce_caller_create_limit(caller: AuthenticatedCaller, merchant_id: uuid.
     workers, one key per region) gets an allowance per key. The IP limit
     is what stops that being a way to multiply the total.
     """
+    # The merchant's own cap first, if it has one: a request it refuses
+    # should not also use up one of the key's slots.
+    enforce_merchant_create_limit(merchant_id)
     enforce_rate_limit(
         scope="collection_create_caller",
         key=f"{caller.actor_type}:{caller.actor_id}",
         limit=get_settings().collection_create_max_per_minute_per_key,
         window_seconds=60,
     )
-    # A merchant held below the general allowance (see
-    # Settings.collection_create_merchant_limits_raw). Its own bucket,
-    # shared by every key and dashboard user of that merchant, so a
-    # second key is not a way round it.
-    merchant_limit = get_settings().collection_create_merchant_limits.get(str(merchant_id))
-    if merchant_limit is not None:
-        enforce_rate_limit(
-            scope="collection_create_merchant",
-            key=str(merchant_id),
-            limit=merchant_limit,
-            window_seconds=60,
-        )
 
 
 def _wallet_push_idempotency_payload(payload: CollectionWalletPushCreateRequest) -> dict:

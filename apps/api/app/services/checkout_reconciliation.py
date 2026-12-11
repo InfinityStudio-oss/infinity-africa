@@ -518,6 +518,15 @@ async def reconcile_pending_checkout_collections(client: Client) -> dict:
         len(rows) - len(pending_with_order),
     )
 
+    # A due row with no checkout order can never be asked about, and until
+    # it is given a later next_check_at it stays at the head of the due
+    # queue, taking its merchant's slots - and, enough of them, the whole
+    # scan - on every sweep. Push it back like any checked row; the expiry
+    # sweep still closes it by age.
+    for row in rows:
+        if not row.get("checkout_order_id"):
+            _schedule_next_check(client, row, now)
+
     resolved = 0
     still_pending = 0
     for row in pending_with_order:

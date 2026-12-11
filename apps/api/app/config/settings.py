@@ -103,7 +103,9 @@ class Settings(BaseSettings):
     # per-key 30) with heavy same-customer retries, and the reconciliation
     # work it created saturated the shared Selcom budget for every other
     # merchant. Keyed on the merchant, not the key, so opening a second key
-    # does not double it.
+    # does not double it. Applies to every API-key creation endpoint
+    # (app/services/merchant_create_limit.py); the merchant portal and the
+    # customer-facing payment page are not capped.
     #
     # Format: "<merchant uuid>:<per minute>", comma-separated, e.g.
     #   COLLECTION_CREATE_MERCHANT_LIMITS=3f1c...e2:15,9a0b...44:5
@@ -117,30 +119,7 @@ class Settings(BaseSettings):
 
     @property
     def collection_create_merchant_limits(self) -> dict[str, int]:
-        limits: dict[str, int] = {}
-        for entry in (self.collection_create_merchant_limits_raw or "").split(","):
-            entry = entry.strip()
-            if not entry:
-                continue
-            merchant, _, limit = entry.rpartition(":")
-            try:
-                parsed_limit = int(limit.strip())
-                merchant_key = str(uuid.UUID(merchant.strip()))
-            except ValueError:
-                logging.getLogger(__name__).error(
-                    "ignoring malformed COLLECTION_CREATE_MERCHANT_LIMITS entry %r", entry
-                )
-                continue
-            if parsed_limit < 1:
-                # 0 is not "blocked": the limiter cannot compute a
-                # Retry-After from an empty window. Suspend the merchant's
-                # API access instead.
-                logging.getLogger(__name__).error(
-                    "ignoring COLLECTION_CREATE_MERCHANT_LIMITS entry below 1 %r", entry
-                )
-                continue
-            limits[merchant_key] = parsed_limit
-        return limits
+        return dict(_parse_merchant_limits(self.collection_create_merchant_limits_raw or ""))
     # GET /v1/collections/recovery/{recovery_reference}: a billing
     # backend looking up one customer's payment. Read-only and cheap, but
     # capped so a key cannot be used to sweep the reference space.
@@ -604,8 +583,8 @@ class Settings(BaseSettings):
     # enable_auto_reconciliation: that flag is a kill switch for provider
     # polling, and webhook delivery is outbound to merchants, not Selcom.
     webhook_delivery_interval_seconds: int = 0
-    # How many merchants' webhooks one sweep sends to at the same time.
-    # Each merchant's own events still go one at a time and in order; this
+    # How many receiving hosts one webhook sweep sends to at the same time.
+    # Each host's events still go one at a time and in order; this
     # only stops one slow receiver from holding up everybody else's
     # (2026-12-11: a merchant whose endpoint stopped answering pushed every
     # other merchant's delivery lag to six minutes). 1 restores the old
@@ -1277,6 +1256,32 @@ class Settings(BaseSettings):
             )
         return self
 
+
+
+@lru_cache(maxsize=8)
+def _parse_merchant_limits(raw: str) -> tuple[tuple[str, int], ...]:
+    """COLLECTION_CREATE_MERCHANT_LIMITS, parsed once per distinct value -
+    so a malformed entry is logged once, not on every payment request."""
+    log = logging.getLogger(__name__)
+    limits: dict[str, int] = {}
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        merchant, _, limit = entry.rpartition(":")
+        try:
+            parsed_limit = int(limit.strip())
+            merchant_key = str(uuid.UUID(merchant.strip()))
+        except ValueError:
+            log.error("ignoring malformed COLLECTION_CREATE_MERCHANT_LIMITS entry %r", entry)
+            continue
+        if parsed_limit < 1:
+            # 0 is not "blocked": the limiter cannot compute a Retry-After
+            # from an empty window. Suspend the merchant's API access instead.
+            log.error("ignoring COLLECTION_CREATE_MERCHANT_LIMITS entry below 1 %r", entry)
+            continue
+        limits[merchant_key] = parsed_limit
+    return tuple(limits.items())
 
 @lru_cache
 def get_settings() -> Settings:

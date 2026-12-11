@@ -649,3 +649,24 @@ def test_share_batch_gives_a_merchant_alone_in_the_queue_the_whole_batch():
 
     assert [row["id"] for row in _share_batch_across_merchants(rows, 4)] == ["0", "1", "2", "3"]
     assert _share_batch_across_merchants([], 4) == []
+
+
+def test_a_due_row_with_no_checkout_order_is_pushed_back_not_left_at_the_head(fake_client):
+    row = fake_client.seed(
+        "collections",
+        {
+            "merchant_id": str(uuid.uuid4()),
+            "status": "processing",
+            "amount": "500.00",
+            "currency": "TZS",
+            "method": "STK_PUSH",
+            "checkout_order_id": None,
+            "created_at": "2026-12-11T16:00:00+00:00",
+            "next_check_at": "2026-12-11T16:00:00+00:00",
+        },
+    )
+
+    asyncio.run(reconcile_pending_checkout_collections(fake_client))
+
+    stored = next(r for r in fake_client.table("collections")._table.rows if r["id"] == row["id"])
+    assert stored["next_check_at"] > "2026-12-11T16:00:00+00:00", "an unlinked row stayed due forever"

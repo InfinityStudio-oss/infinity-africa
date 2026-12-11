@@ -64,6 +64,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from supabase import Client
@@ -244,12 +245,17 @@ def _secret_for(client: Client, merchant_id: str) -> str | None:
         raise SigningSecretUnavailableError(merchant_id) from exc
 
 
-def deliver_event(client: Client, event: dict) -> bool:
-    """POSTs one event and records the outcome. Returns True if delivered.
+_DELIVERED = "delivered"
+_REFUSED = "refused"
+_NO_ANSWER = "no_answer"
+_NOT_SENT = "not_sent"
 
-    Never raises: the caller is a scheduler sweeping a shared queue, and
-    one merchant's unreachable endpoint must not stop the others.
-    """
+
+def _attempt(client: Client, event: dict) -> str:
+    """deliver_event, reporting which way it went: _DELIVERED, _REFUSED
+    (the receiver answered, with something other than 2xx), _NO_ANSWER
+    (no response at all - connection, DNS or timeout) or _NOT_SENT (we
+    never sent it: no URL, a withheld address, no signing secret)."""
     event_id = uuid.UUID(event["id"])
     attempts = int(event.get("attempts") or 0) + 1
     target_url = event.get("target_url")
@@ -261,7 +267,7 @@ def deliver_event(client: Client, event: dict) -> bool:
             event_id,
             {"status": "failed", "attempts": attempts, "last_attempted_at": utc_now_iso()},
         )
-        return False
+        return _NOT_SENT
 
     # Checked again at send time, not only when the merchant saved the URL:
     # a host that was public then can be repointed at 169.254.169.254 or a
@@ -302,7 +308,7 @@ def deliver_event(client: Client, event: dict) -> bool:
                 # Nothing was sent, so there is no status code to record.
             },
         )
-        return False
+        return _NOT_SENT
 
     raw_body = json.dumps(event.get("payload") or {}).encode("utf-8")
     headers = {
@@ -348,7 +354,7 @@ def deliver_event(client: Client, event: dict) -> bool:
                 # merchant's server never gave.
             },
         )
-        return False
+        return _NOT_SENT
 
     if secret:
         headers["X-Infinity-Signature"] = sign_outbound_payload(raw_body=raw_body, secret=secret)
@@ -391,8 +397,25 @@ def deliver_event(client: Client, event: dict) -> bool:
             merchant_id=event["merchant_id"],
             properties={"attempt": attempts, "http_status": status_code},
         )
-        return True
+        return _DELIVERED
 
+    _record_failed_attempt(client, event, attempts=attempts, status_code=status_code)
+    return _NO_ANSWER if status_code is None else _REFUSED
+
+
+def deliver_event(client: Client, event: dict) -> bool:
+    """POSTs one event and records the outcome. Returns True if delivered.
+
+    Never raises: the caller is a scheduler sweeping a shared queue, and
+    one merchant's unreachable endpoint must not stop the others.
+    """
+    return _attempt(client, event) == _DELIVERED
+
+
+def _record_failed_attempt(client: Client, event: dict, *, attempts: int, status_code: int | None) -> None:
+    """Count one attempt that did not deliver: back off, or give up and
+    alert once the attempts are spent."""
+    event_id = uuid.UUID(event["id"])
     # Exhausted means genuinely give up; anything else is retried later.
     exhausted = attempts >= _MAX_ATTEMPTS
     update_row(
@@ -442,39 +465,67 @@ def deliver_event(client: Client, event: dict) -> bool:
             merchant_id=event["merchant_id"],
             properties={"attempt": attempts, "http_status": status_code},
         )
-    return False
 
 
-def _deliver_merchant_events(client: Client, events: list[dict]) -> tuple[int, int, int]:
-    """Send one merchant's share of the batch, in order. Stops at the
-    first delivery the merchant's side failed and leaves the rest due for
-    the next sweep.
+def _receiver_host(event: dict) -> str:
+    try:
+        return (urlsplit(str(event.get("target_url") or "")).hostname or "").lower()
+    except ValueError:
+        return ""
 
-    A receiver that just failed (no answer, a 5xx, a refusal) is very
-    likely to fail its next event too, and every attempt at a dead
-    endpoint can cost the full timeout. On 2026-12-11 a merchant whose
-    endpoint had stopped answering held each sweep for minutes. Skipped
-    events are not attempted, so they do not spend any of their own
-    retries; they are simply tried on a later sweep.
 
-    An exception is different: that is our own code failing on one row,
-    says nothing about the receiver, and must not hold up the merchant's
-    other events, so the loop carries on past it.
+def _deliver_host_events(client: Client, events: list[dict]) -> tuple[int, int, int]:
+    """Send the batch's events for one receiving host, in order.
 
-    Returns (delivered, failed, deferred)."""
+    One worker per host, for two reasons. Outbound DNS is capped at two
+    lookups in flight per host and refuses the third rather than waiting
+    (app/core/url_safety.py), so parallel workers aimed at one host would
+    fail each other. And a host that is not answering is not answering
+    for every merchant pointed at it.
+
+    When the host gives no answer at all - connection refused, DNS, or a
+    timeout - the rest of its events in this sweep are counted as failed
+    attempts without being sent. Each would only have waited out the same
+    timeout (on 2026-12-11 that held every sweep for minutes), and
+    counting them keeps the backoff and give-up schedule exactly as it was,
+    so a dead receiver's queue still drains instead of piling up. A
+    receiver that answers - even with an error - is sent the rest: one
+    payload it rejects says nothing about the next.
+
+    An exception is our own code failing on one row, says nothing about
+    the receiver, and the loop carries on past it.
+
+    Returns (delivered, failed, skipped)."""
     delivered = 0
     failed = 0
     for index, event in enumerate(events):
         try:
-            ok = deliver_event(client, event)
+            outcome = _attempt(client, event)
         except Exception:
             failed += 1
             logger.exception("webhook delivery raised event=%s", event.get("id"))
             continue
-        if ok:
+        if outcome == _DELIVERED:
             delivered += 1
             continue
-        return delivered, failed + 1, len(events) - index - 1
+        failed += 1
+        if outcome != _NO_ANSWER:
+            continue
+        skipped = events[index + 1 :]
+        for later in skipped:
+            try:
+                _record_failed_attempt(
+                    client, later, attempts=int(later.get("attempts") or 0) + 1, status_code=None
+                )
+            except Exception:
+                logger.exception("webhook delivery could not record a skipped attempt event=%s", later.get("id"))
+        if skipped:
+            logger.info(
+                "webhook delivery skipped %s events: receiver gave no answer this sweep merchant_id=%s",
+                len(skipped),
+                event.get("merchant_id"),
+            )
+        return delivered, failed, len(skipped)
     return delivered, failed, 0
 
 
@@ -482,27 +533,27 @@ def deliver_pending_webhooks(client: Client) -> dict[str, int]:
     """One sweep of the queue. Returns a small summary for the scheduler
     log — never raises, for the same reason deliver_event does not.
 
-    Merchants are served side by side (Settings.webhook_delivery_concurrency),
-    each merchant's own events one at a time and in order, so a slow
-    receiver only ever delays itself."""
+    Receiving hosts are served side by side
+    (Settings.webhook_delivery_concurrency), each host's events one at a
+    time and in order, so a slow receiver only ever delays itself."""
     now = datetime.now(timezone.utc)
     due = _batch_fairly([event for event in _pending_events(client) if _is_due(event, now=now)])
 
-    by_merchant: OrderedDict[str, list[dict]] = OrderedDict()
+    by_host: OrderedDict[str, list[dict]] = OrderedDict()
     for event in due:
-        by_merchant.setdefault(str(event.get("merchant_id")), []).append(event)
-    groups = list(by_merchant.values())
+        by_host.setdefault(_receiver_host(event), []).append(event)
+    groups = list(by_host.values())
 
     workers = min(max(1, get_settings().webhook_delivery_concurrency), len(groups))
     if workers <= 1:
-        results = [_deliver_merchant_events(client, events) for events in groups]
+        results = [_deliver_host_events(client, events) for events in groups]
     else:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="webhook-delivery") as pool:
-            results = list(pool.map(lambda events: _deliver_merchant_events(client, events), groups))
+            results = list(pool.map(lambda events: _deliver_host_events(client, events), groups))
 
     return {
         "due": len(due),
         "delivered": sum(result[0] for result in results),
         "failed": sum(result[1] for result in results),
-        "deferred": sum(result[2] for result in results),
+        "skipped": sum(result[2] for result in results),
     }
