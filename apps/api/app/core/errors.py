@@ -64,6 +64,15 @@ class NidaInvalidError(APIError):
     code = "nida_invalid"
 
 
+class CaptchaFailedError(APIError):
+    """Signup without a passing bot check (Cloudflare Turnstile). 400 with
+    a dedicated `captcha_failed` code so the form can ask the person to
+    complete the check again rather than show a generic error."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "captcha_failed"
+
+
 class IdempotencyKeyReusedError(ConflictError):
     code = "idempotency_key_reused"
 

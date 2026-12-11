@@ -53,7 +53,11 @@ function safeOrigin(url: string): string {
 // React tree) plus Google Fonts' own stylesheet.
 const cspDirectives = [
   `default-src 'self'`,
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  // challenges.cloudflare.com: the Turnstile bot check on the signup form
+  // (components/auth/turnstile-widget.tsx) loads its script from there and
+  // runs its challenge in an iframe from the same origin.
+  `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${isDev ? " 'unsafe-eval'" : ""}`,
+  `frame-src https://challenges.cloudflare.com`,
   `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
   `img-src 'self' data: blob:`,
   `font-src 'self' https://fonts.gstatic.com`,

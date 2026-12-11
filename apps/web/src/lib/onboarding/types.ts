@@ -36,6 +36,9 @@ export interface MerchantSignupInput extends OnboardingMerchantAccountInput {
   full_name: string;
   email: string;
   password: string;
+  /** Cloudflare Turnstile token from the form's bot check. The API
+   * requires it once TURNSTILE_SECRET_KEY is configured. */
+  turnstile_token?: string;
   /** Invite code, from /create-account?ref=CODE. Optional: the backend
    * records an unusable one and carries on, so a bad code can never be
    * the reason a business fails to sign up. */

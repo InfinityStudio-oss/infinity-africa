@@ -94,6 +94,15 @@ class Settings(BaseSettings):
     # reconciliation sweep, so the per-IP default sits at it rather than
     # above it. Raise both once Selcom confirms their actual limit --
     # 60 is still our own guess (docs/DIRECT_WALLET_PUSH_PARTNER_INTEGRATION.md).
+    # Cloudflare Turnstile secret for the public merchant signup
+    # (POST /v1/onboarding/signup). When set, every signup must carry a
+    # token Cloudflare confirms; when empty the check is off, so this can
+    # deploy before the keys exist. Added 2026-12-12 after bots used the
+    # signup to submit strangers' email addresses with spam in the name
+    # field. The matching site key is the web app's
+    # NEXT_PUBLIC_TURNSTILE_SITE_KEY.
+    turnstile_secret_key: str = ""
+
     collection_create_max_per_minute_per_ip: int = 60
     collection_create_max_per_minute_per_key: int = 30
     # Per-merchant caps, on top of the per-key one, for a merchant whose

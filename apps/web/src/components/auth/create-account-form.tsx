@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useActionState, useEffect, useRef } from "react";
 
+import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { resendVerificationAction, signupWithBusinessAction } from "@/lib/auth/actions";
 
 // Boxed inputs inside bordered fieldsets — each field reads as its own
@@ -332,6 +333,9 @@ function CreateAccountFormInner() {
           </div>
         ))}
       </section>
+
+      {/* Bot check. Reset on every submit: each token works once. */}
+      <TurnstileWidget resetKey={state} />
 
       <button
         type="submit"

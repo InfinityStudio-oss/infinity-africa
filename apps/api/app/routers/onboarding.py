@@ -9,13 +9,14 @@ do (app.auth.get_own_merchant / get_current_user + a null-safe lookup).
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
 from app.auth import get_current_user, get_own_merchant
-from app.core.errors import ValidationAPIError
+from app.core.errors import CaptchaFailedError, ValidationAPIError
 from app.core.rate_limit import rate_limit
+from app.core.request_ip import client_ip
 from app.database.session import get_supabase_admin
 from app.schemas.auth import AuthenticatedUser, MerchantMembership
 from app.schemas.common import APIResponse
@@ -36,6 +37,7 @@ from app.services.onboarding import (
     signup_merchant,
 )
 from app.services.referrals import capture_referral
+from app.services.turnstile import turnstile_enabled, verify_turnstile_token
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
@@ -46,6 +48,7 @@ router = APIRouter(prefix="/onboarding", tags=["onboarding"])
     status_code=status.HTTP_201_CREATED,
 )
 async def merchant_signup(
+    request: Request,
     _rate_limit: Annotated[
         None, Depends(rate_limit(scope="merchant_signup", limit=5, window_seconds=300))
     ],
@@ -77,6 +80,10 @@ async def merchant_signup(
     # code is recorded and ignored (app/services/referrals.py).
     ref: Annotated[str | None, Form()] = None,
     referral_code: Annotated[str | None, Form()] = None,
+    # Cloudflare Turnstile token from the signup form's bot check. Required
+    # only when TURNSTILE_SECRET_KEY is configured (see
+    # app/services/turnstile.py).
+    turnstile_token: Annotated[str | None, Form()] = None,
 ):
     """Combined signup: account credentials + business details (+ an
     optional TIN certificate file) in one `multipart/form-data` call.
@@ -86,6 +93,13 @@ async def merchant_signup(
     auto-approved and no welcome/approval email is sent here (that only
     happens on Super Admin approval). NIDA is mandatory — a missing value
     returns `nida_required`, a malformed one `nida_invalid`."""
+    # Before anything else, so a bot learns nothing about which emails
+    # already have accounts and no Supabase user is ever created for it.
+    if turnstile_enabled() and not await verify_turnstile_token(
+        turnstile_token, remote_ip=client_ip(request)
+    ):
+        raise CaptchaFailedError("Please complete the security check and try again.")
+
     try:
         payload = OnboardingSignupCreate(
             full_name=full_name,
