@@ -46,8 +46,10 @@ const FORBIDDEN_NAMES = [
   // hand-maintained list of secrets silently stops covering the newest
   // ones, which are the ones most likely to be mishandled, so
   // scripts/security_daily_check.py now diffs the two and fails on the gap.
-  "OASIS_SMS_API_KEY",
-  "OASIS_SMS_WEBHOOK_SECRET",
+  //
+  // 2026-12-11: SMS moved from OasisTech to Upesi SMS. The Upesi bearer key
+  // replaces both Oasis names (Upesi has no callback secret).
+  "UPESI_SMS_API_KEY",
   // Deliberately NOT listed, having checked what each one actually is:
   //
   //   SENTRY_DSN       already guarded, and more precisely, by

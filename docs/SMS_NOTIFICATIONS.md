@@ -1,4 +1,13 @@
-# Merchant SMS (OasisTech BulkSMS)
+# Merchant SMS (Upesi SMS)
+
+> **Provider changed 2026-12-11:** OasisTech BulkSMS was replaced by
+> [Upesi SMS](https://upesisms.com/docs). Configuration moved from
+> `OASIS_SMS_*` to `UPESI_SMS_*`. The OasisTech delivery callback was removed,
+> and the provider "dry run" is now a local estimate. The queue, templates,
+> recipient rules, lease, rate limiting, retry/backoff, Super Admin
+> authorization and audit trail are unchanged. Sections below the
+> "Idempotency" heading describe Upesi; the earlier sections describe
+> message content and are provider-independent.
 
 Transactional payment alerts to merchants, and Super Admin announcements.
 
@@ -83,190 +92,252 @@ produce a wrong alert or a double credit.
 
 ## Idempotency
 
-The provider key is `ipay-c-{collection_id.hex}` — derived, stable, and
-written to the row **before the first attempt**. Within the provider's
-documented 1–64 visible-ASCII format.
+Every queued row carries a stable key, derived from the message subject
+(for example `ipay-d-{disbursement_id.hex}` for a withdrawal
+confirmation), written **before the first attempt**, at most 64 visible
+ASCII characters. It is sent to Upesi as the documented `reference`
+field.
 
-This is what makes every retry safe. A timeout, a crash mid-send, a
-reclaimed lock: all resend the identical bytes under the identical key,
-and the provider replays its original response without sending or
-charging again. **No code path mints a new key to retry.** That single
-rule is what keeps an uncertain outcome from becoming a duplicate SMS.
+Upesi documents: *"Sending the same reference again returns the first
+result and is not charged twice"*, with `"duplicate": true` on the replay.
+So every retry is safe: a timeout, a 5xx, a crash mid-send, a reclaimed
+lock, a pause. All of them resend the identical message under the
+identical reference. **No code path mints a new reference to retry.** The
+only fresh reference is the Super Admin diagnostics "send" test, which is
+a deliberate one-off and is never retried automatically.
 
-## Provider outcomes
+Not documented by Upesi: how long a reference is remembered, whether it
+is scoped to the account, and its allowed characters or length. See
+"Gaps" below.
 
-Verified against `https://bulksms.oasistech.co.tz/llms-full.txt`,
-2026-10-17.
+## Upesi API contract used
 
-| Response | Our status | Behaviour |
-|---|---|---|
-| 200 `sent` | `sent` | Gateway accepted. **Not** a handset receipt. |
-| 200 + `idempotent_replay` | `sent` | Already sent. No charge. |
-| 202 `pending`/`processing` | `pending` | Terminal. Never resend. |
-| 409 `already_processed` | `sent` | Documented as already sent. |
-| 429 | requeued | Honours `Retry-After`. Does not spend an attempt. |
-| 402 insufficient credits | `failed`, parked | No retry storm. Logged at error. |
-| 400/401/403/415/422 | `failed`, parked | A person must fix it. |
-| 502 `failed`/`partial` | `failed` | Not charged. Retried. |
-| 503 | `failed` | Retried later, same key. |
-| 5xx / timeout | `unknown` | Retried with the same key, never a new one. |
+Source: https://upesisms.com/docs and https://upesisms.com/ai.md, read
+2026-12-11.
 
-`unknown` is deliberately distinct from `failed`: a failure was not
-charged and is safe to retry, an unknown may already be on its way.
+| | |
+|---|---|
+| Base | `https://upesisms.com/v1`. **Fixed in code** (`app/services/sms_provider.py`); there is no base-URL variable. |
+| Auth | `Authorization: Bearer <UPESI_SMS_API_KEY>`, `Content-Type: application/json` |
+| Send | `POST /sms/send` with `{"to", "message", "sender_id", "type": "transactional", "reference"}`, one recipient per request |
+| Balance | `GET /account/balance` → `data.credits` (display only) |
+| Redirects | Never followed (`follow_redirects=False`), so the bearer key cannot be forwarded to another host |
+| Timeout | `UPESI_SMS_TIMEOUT_SECONDS` (default 15, clamped 1–60) |
+| Message size | At most 5 parts (765 GSM-7 / 335 UCS-2 characters). Longer messages are refused locally before any request is made, and a campaign longer than this cannot be dispatched. |
 
-One recipient per request. The provider supports batching, but a partial
-failure inside a batch is far easier to mishandle than a failure of a
-request that only ever carried one message. At 60 merchants the request
-count is not the constraint.
+Not used: the bulk, OTP, events, history and message-status endpoints, the
+`Idempotency-Key` header (the `reference` body field is used instead, so the two
+can never disagree), `schedule_at`, `vars` and the reseller `X-Account-Id`.
+
+### Outcomes
+
+| Upesi answer | Outcome | Row status | Behaviour |
+|---|---|---|---|
+| 2xx `success:true`, message `queued`/`scheduled`/`awaiting_approval`/`submitted`/`sent`/`unknown`/`delivered` | `accepted` | `pending` | Accepted by Upesi. **Not delivered.** Terminal: never resent, no retry button. |
+| 2xx with `"duplicate": true` | `duplicate` | `pending` | First send with this reference stands. Nothing new sent or charged. |
+| 2xx, message `failed`/`rejected`/`expired`/`dnd`, or every recipient skipped | `rejected` | `failed`, parked | Same reference would replay the same result. |
+| 402 `insufficient_credits` | `no_credits` | `failed`, parked | Nothing sent or charged. No retry storm. |
+| 401 `missing_token`/`invalid_token`, 403 `permission_denied`/`ip_not_allowed`/`account_suspended`/…, 404, 422 `sender_not_approved`/`invalid_phone`/`too_long`/…, any other 4xx | `config` | `failed`, parked | A person must fix something. |
+| 429 `rate_limited` | `throttled` | `queued` | Waits `Retry-After` (1–3600 s, default 60). Does not spend an attempt. |
+| 503 `sending_paused` | `paused` | `queued` → `failed` after 5 attempts | Documented: nothing sent or charged. Retried every 5 min, same reference. |
+| 5xx (incl. `server_error`, a 503 that is not the pause), timeout, network error, 3xx, unreadable/oversized/unfamiliar 2xx | `unknown` | `queued` → `unknown` after 5 attempts | Retried with the **same** reference. |
+
+`failed` rows can be requeued by a Super Admin. `pending` and `unknown`
+cannot, from the UI or the API: Upesi may already hold those messages.
+
+### What is stored, logged and shown
+
+- Stored on the row: Upesi `message_id` (in `provider_ref`, validated
+  `[A-Za-z0-9_-]{1,64}`), a status word from the documented list, credits
+  (bounded), and `last_error`, which is **our own wording** for an
+  allowlisted error code. Upesi's free-text `error.message` and the raw
+  response are never stored. An unrecognised code is shown as
+  `HTTP <status>` only.
+- Logged: `sms_provider_result outcome=… http=… code=…`. Never a phone
+  number, message body, API key, header or provider text.
+- `provider_sms_log_id` and `sms_provider_events` belonged to the previous
+  provider. They are kept for history and are no longer written.
+
+## Delivery status and callbacks: not available
+
+- **Upesi documents no delivery callback** (no webhook, URL registration,
+  signature or payload). The OasisTech HMAC route `POST
+  /v1/sms/callbacks/oasis` has been **removed**. No route under `/v1/sms/`
+  exists, and tests assert this. Nothing accepts an unsigned delivery
+  report.
+- **Delivery polling is not implemented.** Upesi documents `GET
+  /v1/sms/{message_id}` and `GET /v1/sms/status?ids=…` (≤100 ids) with
+  final states `delivered`/`failed`/`rejected`/`expired`/`dnd`. A bounded,
+  read-only reconciliation sweep could be added later behind its own lease
+  and rate budget, but it is out of scope for this change.
+- So an accepted message stays **`pending` ("Accepted · delivery
+  unconfirmed")** permanently, `sent_at` stays empty, and nothing in the
+  API or UI says "delivered". If a merchant reports a missing SMS, look the
+  `provider_ref` up in the Upesi dashboard.
+
+## Preview, cost estimate and balance
+
+Upesi has **no dry-run or quote endpoint**. Every call to `/sms/send` is a
+real, chargeable message. Therefore:
+
+- `POST /v1/admin/sms/preview` and `POST /v1/admin/sms/dry-run` are **local
+  estimates**. They count parts from the text (GSM-7 160/153, UCS-2
+  70/67), assume 1 credit per part per recipient, and multiply by
+  `UPESI_SMS_ESTIMATED_CREDIT_COST_TZS`. They return `estimate_only: true`,
+  `confirmed_by_provider: false`, `enough_credits: null`, and **never call
+  Upesi**. The Compose screen's "Check cost with provider" button was
+  removed.
+- The diagnostics test endpoint's `dry_run` mode is a local check
+  (key/sender configured, within 5 parts). It does **not** prove that the
+  key works, that the sender is approved or that the account has credits.
+- The **balance** (`GET /account/balance`) is a separate, display-only
+  lookup on the overview and settings screens. When it cannot be read it is
+  shown as "Unavailable", never as zero.
 
 ## Rate limiting
 
-Provider limit: **300 send requests/minute per account**, plus a per-IP
-guard of 600/min. We send at **240/min** by default, leaving a fifth of
-the account for anything else sharing those credentials.
+Upesi documents **10 requests/second per account** by default (600/min).
+We send at **240/min** by default, and any configured value is clamped to
+1–540.
 
 This is an **in-process** counter. It is equivalent to an account-wide
 limit *only because* the dispatch sweep holds the `sms_dispatch`
 scheduler lease and therefore runs in exactly one replica at a time.
-Remove that lease and this silently becomes a per-replica limit, letting
-two replicas send twice the account's budget.
+Remove that lease and this silently becomes a per-replica limit. The
+dispatcher's 300-second row lock is far longer than the maximum 60-second
+request timeout, so a slow request is never reclaimed while in flight.
 
 ## Cost
 
-1 credit per part per recipient. GSM-7 is 160 characters (153 when
-split); Unicode is 70 (67 when split). One curly quote, long dash or
-emoji moves a message to Unicode and roughly doubles its cost — the
-Compose screen shows the encoding and part count as you type.
+1 Upesi credit = 1 SMS part. GSM-7 is 160 characters (153 when split);
+Unicode is 70 (67 when split). One curly quote, long dash or emoji moves a
+message to Unicode and roughly doubles its cost. The Compose screen shows
+the encoding and part count as you type.
 
-A payment receipt is **not** assumed to fit one part. With four amounts
-and a long reference it can exceed 160 characters, and in that case it
-costs two parts. References and amounts are never shortened to force a
-one-part message.
+A payment receipt is **not** assumed to fit one part. References and
+amounts are never shortened to force a one-part message.
 
-Campaign credit figures are **our own estimate** from the rendered text
-and are labelled as such everywhere. The provider's `dry_run` is the only
-thing that confirms a price; it runs every check, returns the encoding,
-part count, `credits_required` and `enough_credits`, and consumes no
-idempotency key and no credits.
+All TZS figures are **estimates** at `UPESI_SMS_ESTIMATED_CREDIT_COST_TZS`.
+That is not the negotiated price, and Upesi never confirms it.
 
 ## Migrations
 
-One migration, **not applied**:
-`supabase/migrations/20261017090000_merchant_sms_notifications.sql`
+No migration is needed for Upesi. The existing tables (`sms_messages`,
+`sms_campaigns`, `sms_provider_events`, the `sms_dispatch` lease) are
+reused as they are. `sms_provider_events` is now unused. Historical
+migrations still mention OasisTech in comments and are deliberately not
+edited.
 
-1. Five columns on `merchant_notification_settings` — `collection_sms_enabled`
-   (default **false**), `sms_notification_phone`, `announcement_sms_enabled`
-   (default true), and who/when the number last changed.
-2. `sms_messages` — queue, delivery state, history, frozen snapshot,
-   idempotency key; two unique indexes.
-3. `sms_campaigns` — drafts and sent announcements. No transition back to
-   `draft`.
-4. `sms_provider_events` — callback deduplication by provider event id.
-5. One `scheduler_leases` row for `sms_dispatch`.
-
-Additive only. No existing column is altered or dropped, no data is
-backfilled, and no financial table is touched.
-
-### Deployment order
-
-1. **Apply the migration.** The API reads these tables.
-2. **Deploy the API** with `OASIS_SMS_ENABLED=false` (the default). Rows
-   are not even enqueued while off, so nothing accumulates.
-3. Confirm the Super Admin → SMS screen loads and reports "switched off".
-4. Set the provider variables and flip `OASIS_SMS_ENABLED=true` plus
-   `OASIS_SMS_DISPATCH_INTERVAL_SECONDS=30` when you are ready.
-
-Deploying the API before the migration leaves the SMS screen erroring and
-every enqueue failing silently into its own try/except — no payment is
-affected, but do not do it.
-
-## Railway environment (API service)
+## Railway environment (API service only)
 
 ```
-OASIS_SMS_ENABLED=false
-OASIS_SMS_API_KEY=<provider key, messages:send + balance:read>
-OASIS_SMS_SENDER_ID=<approved sender ID>
-OASIS_SMS_WEBHOOK_SECRET=<only if callbacks are registered>
-OASIS_SMS_DISPATCH_INTERVAL_SECONDS=0
-OASIS_SMS_RATE_LIMIT_PER_MINUTE=240
-OASIS_SMS_TIMEOUT_SECONDS=180
-OASIS_SMS_BATCH_SIZE=50
-OASIS_SMS_ANNOUNCEMENT_BATCH_SIZE=20
+UPESI_SMS_ENABLED=false
+UPESI_SMS_API_KEY=<Upesi key: set on the API service only, never in git>
+UPESI_SMS_SENDER_ID=<sender ID already APPROVED on the Upesi account>
+UPESI_SMS_DISPATCH_INTERVAL_SECONDS=0
+UPESI_SMS_RATE_LIMIT_PER_MINUTE=240
+UPESI_SMS_TIMEOUT_SECONDS=15
+UPESI_SMS_BATCH_SIZE=50
+UPESI_SMS_ANNOUNCEMENT_BATCH_SIZE=20
+UPESI_SMS_WELCOME_ENABLED=false
+UPESI_SMS_WITHDRAWAL_ENABLED=false
+UPESI_SMS_ESTIMATED_CREDIT_COST_TZS=25
 ```
 
-There is one service; the worker runs inside the API process as a
-lifespan task, like every other sweep. If a separate worker service is
-ever added, it needs the same variables and the lease keeps the two from
-both dispatching — but set `OASIS_SMS_DISPATCH_INTERVAL_SECONDS=0` on the
-web-facing one so only the worker sweeps.
+Remove the old `OASIS_SMS_*` variables (including `OASIS_SMS_WEBHOOK_SECRET`
+and `OASIS_SMS_BASE_URL`); nothing reads them any more. Super Admin alert
+variables (`SUPER_ADMIN_SMS_*`) are unchanged.
 
 **None of these may be set in `apps/web` or `apps/mobile`.** No
-`NEXT_PUBLIC_` variable exists for any of them.
+`NEXT_PUBLIC_` variable exists for any of them, and the frontend secret
+scan fails if `UPESI_SMS_API_KEY` appears in `apps/web/src`. The committed
+secret scan also flags a `usms_live_…` key value anywhere in the repo.
 
-## Provider prerequisites
+## Provider prerequisites (not verified by any test)
 
-- KYC approved on the provider account (required even for trial credits)
-- An **approved sender ID**, 3–20 characters. An unapproved sender is a
-  403 on every send, not a silent failure.
-- Credits on the account
-- API key with `messages:send`, plus `balance:read` for the credit figure
-  on the overview screen
-- For callbacks: register the endpoint at `POST /v1/sms/callbacks/oasis`
-  and put the secret the provider returns **once** at creation into
-  `OASIS_SMS_WEBHOOK_SECRET`. Until that is set, the endpoint rejects
-  everything — fail-closed is right for an endpoint that exists to accept
-  unauthenticated POSTs.
+Code tests use mocked HTTP only. None of the following is verified:
 
-## Rollout
+- The Upesi account is verified and able to send (`documents_required`
+  otherwise).
+- The sender ID is **approved** on the account (`sender_not_approved`
+  otherwise).
+- The negotiated price per credit, and enough credits on the account.
+- The API key: valid, has permission to send (and to read the balance, if
+  wanted), and is not IP-restricted to addresses Railway does not use.
+- Real delivery to handsets on each Tanzanian network.
 
-1. Apply the migration, deploy with the flag off.
-2. Run a dry run to confirm sender, encoding and cost without sending:
-   `POST /v1/sms` with `"dry_run": true`. Consumes no credits and no key.
-3. Enable `collection_sms_enabled` for **one** merchant you can call, set
-   their notification number, flip `OASIS_SMS_ENABLED=true` and
-   `OASIS_SMS_DISPATCH_INTERVAL_SECONDS=30`, and take one real payment.
-4. Check Super Admin → SMS: one message, `Accepted by gateway`, one part,
-   and the balance in the text matching that merchant's wallet after the
-   payment.
-5. Widen merchant by merchant. `collection_sms_enabled` defaults to
-   false, so nothing turns on by itself.
+## Rollout (switching from OasisTech)
 
-Enabling SMS **never** sends for payments that already happened: nothing
-is enqueued while the flag is off, so there is no backlog to drain.
+1. **Before deploying**, check the queue in Super Admin → SMS (or
+   `sms_messages`) for rows in `queued`, `sending`, `failed` or `unknown`.
+   Those rows were last offered to OasisTech, under keys Upesi has never
+   seen. Upesi cannot recognise them as duplicates, so if OasisTech
+   actually sent any of them, sending again through Upesi would deliver a
+   second SMS. Cancel or review them before enabling Upesi.
+2. Deploy the API. Without `UPESI_SMS_ENABLED=true` the dispatcher does
+   not start and nothing is enqueued, so after this deploy **SMS is off
+   until the new variables are set**, even if `OASIS_SMS_ENABLED=true` was
+   set before.
+3. Set `UPESI_SMS_API_KEY` and `UPESI_SMS_SENDER_ID` on the API service.
+   Confirm Super Admin → SMS → Settings shows the key as Configured, the
+   sender ID and a provider credit figure. "Unavailable" means the key,
+   permission, IP restriction or network needs checking.
+4. Diagnostics → test SMS: `preview`, then `dry_run` (local only), then one
+   `send` to the operator number. Expect "accepted by the provider
+   (queued) – delivery to the handset is not confirmed", then check that
+   the phone actually received it and the Upesi dashboard shows it.
+5. Set `UPESI_SMS_ENABLED=true` and `UPESI_SMS_DISPATCH_INTERVAL_SECONDS=30`.
+   Turn on one automatic message (`UPESI_SMS_WITHDRAWAL_ENABLED` or
+   `UPESI_SMS_WELCOME_ENABLED`) and watch the first real messages reach
+   `Accepted · delivery unconfirmed` with a `provider_ref`.
+6. Widen gradually. Enabling SMS never sends for events that already
+   happened, because nothing is enqueued while the flag is off.
 
 ## Monitoring
 
-- Super Admin → SMS → Overview: queue depth, queue age, skip reasons,
-  recent errors, provider credits.
-- Log lines (`infinity.sms`): `scheduled_sms_dispatch` with a per-sweep
-  summary, `sms_reclaimed_abandoned`, `sms_provider_credits_low`,
-  `sms_dispatch_not_configured`.
-- Worth alerting on: queue age climbing past a few minutes, any
-  `unknown` status, and `credits.low` from the provider.
+- Super Admin → SMS → Overview: queue depth and age, accepted count, skip
+  reasons, recent errors (our wording), provider credits.
+- Log lines (`infinity.sms`): `scheduled_sms_dispatch`,
+  `sms_provider_result`, `sms_reclaimed_abandoned`,
+  `sms_dispatch_not_configured`, `sms_balance_unavailable`.
+- Worth alerting on: queue age climbing, any `unknown` row, a run of
+  `paused`/`no_credits`, and the balance falling. Upesi has no "credits
+  low" callback, so watch the overview figure.
 
-No phone number, message body, secret or API key is ever logged.
+No phone number, message body, provider text, header or API key is ever
+logged.
 
 ## Rollback
 
-Set `OASIS_SMS_ENABLED=false` and redeploy.
+Set `UPESI_SMS_ENABLED=false` and redeploy (or restart).
 
-Dispatch stops immediately. Queued rows stay queued, history is kept,
-provider state is untouched, and **no financial record changes**. New
-collections stop enqueuing rows, so nothing accumulates while off. There
-is nothing to undo in the database and the migration does not need
-reverting.
+Dispatch stops. Queued rows stay queued, history is kept, messages already
+accepted by Upesi still go out (they are on Upesi's side), and **no
+financial record changes**. There is nothing to undo in the database.
+
+Going back to OasisTech requires reverting this code change and restoring
+the `OASIS_SMS_*` variables. Configuration alone cannot do it.
+
+## Gaps and open questions for Upesi
+
+- HTTP status of a duplicate send: the docs show 201 for a first send, and
+  ai.md says a duplicate returns 200. Both are handled (any 2xx).
+- `reference` retention period, scope (per account?) and allowed
+  format/length are not documented. Ours are ≤64 chars of `[a-z0-9-]`.
+- Whether `{word}` in a message body is treated as a `vars` placeholder
+  when no `vars` are sent is not documented. Our templates contain no braces;
+  campaign text written by a Super Admin could.
+- Announcements are sent as `transactional`, which is Upesi's default.
+  Whether Upesi or TCRA expect `promotional` for merchant announcements
+  (which Upesi holds outside 06:00–21:00) is a policy question.
+- No sandbox or test key is documented. Every live test is a charged SMS.
+- Redirect behaviour is not documented; we never follow redirects.
 
 ## What is deliberately not built
 
 - **No merchant-facing view of `sms_messages`.** The table has no
-  merchant RLS policy. Nothing in the Merchant Portal reads it, and a
-  policy added speculatively is a policy nobody has thought about.
-- **No retry button for `sent`, `pending` or `unknown`.** All three are
-  states where the provider may already hold the message. The stable key
-  would most likely save us; "most likely" is not a reason to offer the
-  button.
-- **No scheduled sends.** The provider supports `scheduled_at` and
-  reserves credits at submission. Not needed yet.
-- **No reconciliation sweep against `GET /v1/logs`.** Worth adding if
-  `unknown` rows ever appear in practice; the provider log is how a send
-  whose response we never received would be resolved.
+  merchant RLS policy.
+- **No retry button for `sent`, `pending` or `unknown`.** All are states
+  where the provider may already hold the message.
+- **No delivery-status sweep, no callback.** See above.
+- **No scheduled sends, bulk endpoint or OTP.**

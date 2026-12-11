@@ -59,7 +59,7 @@ def _configure_settings(monkeypatch):
     monkeypatch.setenv("SUPER_ADMIN_SMS_WITHDRAWAL_REQUEST_ENABLED", "true")
     monkeypatch.setenv("SUPER_ADMIN_SMS_WITHDRAWAL_AUTO_ENABLED", "true")
     monkeypatch.setenv("SUPER_ADMIN_SMS_RECIPIENTS", "255700000111")
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
     get_settings.cache_clear()
     get_selcom_business_client.cache_clear()
     yield

@@ -8,7 +8,6 @@ import { StatusBadge, type BadgeTone } from "@/components/portal/status-badge";
 import { formatDateTime } from "@/lib/format";
 import {
   deleteSmsDraftAction,
-  dryRunSmsAction,
   duplicateSmsDraftAction,
   previewSmsAction,
   retrySmsMessageAction,
@@ -19,7 +18,6 @@ import {
 } from "@/lib/admin/live-actions";
 import type {
   AdminSmsCampaignRow,
-  AdminSmsDryRun,
   AdminSmsMessageRow,
   AdminSmsOverview,
   AdminSmsPreview,
@@ -51,15 +49,17 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "settings", label: "Settings" },
 ];
 
-/** 'sent' is the gateway accepting the message, not a handset receiving
- * it, so it reads as "Accepted" rather than "Delivered" — the difference
- * matters when a merchant says they never got it. */
+/** Nothing here ever reads "Delivered". Upesi accepting a message
+ * ('pending') is not a handset receiving it, and Upesi documents no
+ * delivery callback, so delivery is never confirmed — the difference
+ * matters when a merchant says they never got it. 'sent' only appears on
+ * rows from the previous provider. */
 function statusBadge(status: string): { label: string; tone: BadgeTone } {
   switch (status) {
     case "sent":
       return { label: "Accepted by gateway", tone: "positive" };
     case "pending":
-      return { label: "Pending at provider", tone: "pending" };
+      return { label: "Accepted · delivery unconfirmed", tone: "pending" };
     case "queued":
     case "sending":
       return { label: "Queued", tone: "neutral" };
@@ -121,7 +121,7 @@ export function SmsWorkspace({
             <div className="text-sm text-on-surface-variant">
               <p className="font-semibold text-on-background">SMS is switched off.</p>
               <p className="mt-1">
-                Nothing is queued and nothing is sent while <code>OASIS_SMS_ENABLED</code> is false.
+                Nothing is queued and nothing is sent while <code>UPESI_SMS_ENABLED</code> is false.
                 Switching it on starts alerting on payments from that moment — it never sends for
                 payments that already happened.
               </p>
@@ -196,7 +196,11 @@ function OverviewTab({
           value={String(counts.sent ?? 0)}
           hint="Gateway accepted — not a handset receipt"
         />
-        <Stat label="Pending" value={String(counts.pending ?? 0)} hint="Provider could not confirm" />
+        <Stat
+          label="Accepted"
+          value={String(counts.pending ?? 0)}
+          hint="Taken by the provider; delivery to the handset is not confirmed"
+        />
         <Stat label="Failed" value={String(counts.failed ?? 0)} />
         <Stat label="Skipped" value={String(counts.skipped ?? 0)} hint="Never offered to the provider" />
       </div>
@@ -210,7 +214,11 @@ function OverviewTab({
         <Stat
           label="Provider credits"
           value={overview.provider_credits === null ? "—" : overview.provider_credits.toLocaleString()}
-          hint={overview.provider_credits === null ? "Not configured or unreachable" : undefined}
+          hint={
+            overview.provider_credits === null
+              ? "Unavailable: not configured or could not be read"
+              : "Read from the provider; not a cost estimate"
+          }
         />
         <Stat
           label="Sender ID"
@@ -255,7 +263,6 @@ function ComposeTab({
   const [allMerchants, setAllMerchants] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
   const [preview, setPreview] = useState<AdminSmsPreview | null>(null);
-  const [quote, setQuote] = useState<AdminSmsDryRun | null>(null);
   const [state, setState] = useState<SmsActionState | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -268,22 +275,6 @@ function ComposeTab({
         setState(null);
       } catch {
         setState({ error: "Could not work out who this would reach.", ok: false, message: null });
-      }
-    });
-  }
-
-  function runDryRun() {
-    startTransition(async () => {
-      try {
-        setQuote(await dryRunSmsAction({ body, merchantIds }));
-        setState(null);
-      } catch (err) {
-        setQuote(null);
-        setState({
-          error: err instanceof Error ? err.message : "The provider could not price this message.",
-          ok: false,
-          message: null,
-        });
       }
     });
   }
@@ -367,15 +358,6 @@ function ComposeTab({
           </button>
           <button
             type="button"
-            onClick={runDryRun}
-            disabled={!body || pending || !senderId}
-            title="Asks the provider for a real price. Sends nothing and charges nothing."
-            className="px-4 py-2 rounded-lg border border-outline-variant text-sm font-medium disabled:opacity-60"
-          >
-            Check cost with provider
-          </button>
-          <button
-            type="button"
             onClick={save}
             disabled={!title || !body || pending || !senderId}
             className="px-4 py-2 rounded-lg bg-primary-container text-on-surface text-sm font-semibold disabled:opacity-60"
@@ -416,31 +398,16 @@ function ComposeTab({
             <p className="text-on-surface-variant">
               Estimated cost <span className="font-semibold text-on-background">
                 {preview.estimated_credits} credits
+                {preview.estimated_cost_tzs ? ` (about TZS ${preview.estimated_cost_tzs})` : ""}
               </span>{" "}
-              — our own figure from the text, not a quote confirmed by the provider.
+              — a local estimate from the text and the configured tariff. The provider has no
+              price check, so this is not confirmed, and it does not check the credit balance or
+              sender approval.
             </p>
-            {quote && (
-              <div className="rounded-lg border border-outline-variant p-3">
-                <p className="font-medium text-on-background">Confirmed by the provider</p>
-                <p className="mt-1 text-on-surface-variant">
-                  {quote.segments_per_message} part
-                  {quote.segments_per_message === 1 ? "" : "s"} ·{" "}
-                  {quote.credits_per_message} credit
-                  {quote.credits_per_message === 1 ? "" : "s"} per message ·{" "}
-                  <span className="font-semibold text-on-background">
-                    {quote.credits_total} credits
-                  </span>{" "}
-                  for {quote.recipient_count} recipients.
-                </p>
-                {quote.enough_credits === false && (
-                  <p className="mt-1 font-medium text-error">
-                    Not enough credits on the provider account to send this.
-                  </p>
-                )}
-                <p className="mt-1 text-xs text-on-surface-variant">
-                  Nothing was sent and nothing was charged to check this.
-                </p>
-              </div>
+            {preview.segments_per_message > 5 && (
+              <p className="font-medium text-error">
+                Longer than 5 SMS parts. The provider refuses this; shorten it before sending.
+              </p>
             )}
             {preview.excluded.length > 0 && (
               <div>
@@ -791,22 +758,22 @@ function SettingsTab({ settings }: { settings: AdminSmsSettings | null }) {
     {
       label: "SMS dispatch",
       value: settings.enabled ? "On" : "Off",
-      hint: "OASIS_SMS_ENABLED on the API service. Turning it off stops new sends and keeps all history.",
+      hint: "UPESI_SMS_ENABLED on the API service. Turning it off stops new sends and keeps all history.",
     },
     {
       label: "Welcome SMS",
       value: settings.welcome_enabled ? "On" : "Off",
-      hint: "One per merchant, after their first approval. OASIS_SMS_WELCOME_ENABLED.",
+      hint: "One per merchant, after their first approval. UPESI_SMS_WELCOME_ENABLED.",
     },
     {
       label: "Withdrawal SMS",
       value: settings.withdrawal_enabled ? "On" : "Off",
-      hint: "One per payout, after the provider confirms it. OASIS_SMS_WITHDRAWAL_ENABLED.",
+      hint: "One per payout, after the provider confirms it. UPESI_SMS_WITHDRAWAL_ENABLED.",
     },
     {
       label: "Cost per part",
       value: settings.credit_cost_tzs ? `TZS ${settings.credit_cost_tzs}` : "—",
-      hint: "Used for estimates only. Never touches a fee or a ledger entry.",
+      hint: "Estimate only — not the negotiated price and never confirmed by the provider. Never touches a fee or a ledger entry.",
     },
     {
       label: "Sender ID",
@@ -819,15 +786,15 @@ function SettingsTab({ settings }: { settings: AdminSmsSettings | null }) {
       hint: "Server-side only. The key itself is never shown here or returned by any endpoint.",
     },
     {
-      label: "Callback secret",
-      value: settings.callback_secret_configured ? "Configured" : "Not set",
-      hint: "Without it, provider callbacks are rejected rather than trusted.",
+      label: "Delivery reports",
+      value: "Not available",
+      hint: "Upesi documents no delivery callback and status polling is not enabled, so accepted messages stay \"delivery unconfirmed\".",
     },
     { label: "Dispatch interval", value: `${settings.dispatch_interval_seconds}s` },
     {
       label: "Send rate limit",
       value: `${settings.rate_limit_per_minute}/min`,
-      hint: "Below the provider's 300/min account limit, leaving headroom for anything else sharing the account.",
+      hint: "Below Upesi's documented 10 requests/second (600/min) account limit, leaving headroom for anything else sharing the account.",
     },
     { label: "Batch size", value: `${settings.batch_size} per sweep` },
     {
@@ -838,7 +805,9 @@ function SettingsTab({ settings }: { settings: AdminSmsSettings | null }) {
     { label: "Attempts before giving up", value: String(settings.max_attempts) },
     {
       label: "Provider credits",
-      value: settings.provider_credits === null ? "—" : settings.provider_credits.toLocaleString(),
+      value:
+        settings.provider_credits === null ? "Unavailable" : settings.provider_credits.toLocaleString(),
+      hint: "Live balance lookup, separate from any estimate. Unavailable means not configured or not readable.",
     },
   ];
 

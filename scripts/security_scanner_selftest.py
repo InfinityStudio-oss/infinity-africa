@@ -56,6 +56,8 @@ CONTROLS: list[tuple[str, str]] = [
     ),
     ("PostHog project key", "phc_" + "9mKp2Wq7Zx4Lb8Nv3Tj6Yh1dRs5Uf7Gq"),
     ("PostHog personal API key", "phx_" + "7Zx4Lb8Nv3Tj6Yh1dRs5Uf7Gq9mKp2Wq"),
+    # Concatenated so this file never holds the literal key shape.
+    ("Upesi SMS API key", "usms_live_" + "9mKp2Wq7Zx4Lb8Nv3Tj6Yh1d"),
     (
         # Deliberately no "example" in the host: that word is one of the
         # scanner's placeholder markers, so an "example.com" host would
@@ -82,7 +84,9 @@ PLACEHOLDERS: list[str] = [
     'api_key = "sk_live_' + "x" * 24 + '"',
     'key: "sk_live_<your live key>"',
     "SENTRY_DSN=https://examplePublicKey@o0.ingest.sentry.io/0",
-    'OASIS_SMS_API_KEY=""',
+    'UPESI_SMS_API_KEY=""',
+    "UPESI_SMS_API_KEY=",
+    "Authorization: Bearer usms_live_xxxxxxxxxxxxxxxxxxxx",
     "DATABASE_URL=postgresql://postgres:password@localhost:5432/postgres",
     'plaintext_key": "sk_live_51Hb...',
 ]

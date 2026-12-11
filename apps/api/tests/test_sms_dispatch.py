@@ -17,7 +17,7 @@ import pytest
 
 from app.config import get_settings
 from app.core.rate_limit import _limiter
-from app.services import sms_dispatch, sms_provider
+from app.services import sms_dispatch
 from app.services.sms_dispatch import MAX_ATTEMPTS, dispatch_pending_sms
 from app.services.sms_provider import SmsResult
 from tests.factories import create_merchant
@@ -25,10 +25,10 @@ from tests.factories import create_merchant
 
 @pytest.fixture(autouse=True)
 def _sms_on(monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
-    monkeypatch.setenv("OASIS_SMS_API_KEY", "test-key-not-real")
-    monkeypatch.setenv("OASIS_SMS_RATE_LIMIT_PER_MINUTE", "240")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("UPESI_SMS_RATE_LIMIT_PER_MINUTE", "240")
     get_settings.cache_clear()
     _limiter._hits.clear()
     yield
@@ -66,7 +66,7 @@ def _answer(monkeypatch, result: SmsResult, record=None):
     """Replace the provider with one canned answer, recording the calls."""
     calls: list[dict] = []
 
-    def _send(*, to, sender, message, idempotency_key, dry_run=False):
+    def _send(*, to, sender, message, idempotency_key):
         calls.append(
             {"to": to, "sender": sender, "message": message, "key": idempotency_key}
         )
@@ -79,24 +79,31 @@ def _answer(monkeypatch, result: SmsResult, record=None):
 # --- the happy path ----------------------------------------------------
 
 
-def test_a_queued_message_is_sent_and_marked_sent(fake_client, monkeypatch):
+def test_an_accepted_message_is_pending_and_never_marked_delivered(fake_client, monkeypatch):
+    """Upesi accepting a message ("queued") is not a handset receiving it.
+    The row says 'pending' - accepted, delivery unconfirmed - and nothing
+    records a send time, because nothing confirmed one."""
     row = _queue(fake_client)
-    calls = _answer(monkeypatch, SmsResult(outcome="sent", status_code=200, provider_ref="pr-1"))
+    calls = _answer(
+        monkeypatch,
+        SmsResult(outcome="accepted", status_code=201, provider_ref="msg_1", provider_status="queued"),
+    )
 
     summary = dispatch_pending_sms(fake_client)
 
     assert summary["alerts"] == 1
     assert len(calls) == 1
     saved = _row(fake_client, row["id"])
-    assert saved["status"] == "sent"
-    assert saved["provider_ref"] == "pr-1"
-    assert saved["sent_at"]
+    assert saved["status"] == "pending"
+    assert saved["provider_ref"] == "msg_1"
+    assert saved["provider_status"] == "queued"
+    assert not saved.get("sent_at")
 
 
 def test_the_frozen_text_and_key_are_what_get_sent(fake_client, monkeypatch):
     """Nothing is re-rendered at send time. The row is the message."""
     row = _queue(fake_client, body="exact bytes", idempotency_key="ipay-c-fixed")
-    calls = _answer(monkeypatch, SmsResult(outcome="sent", status_code=200))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted", status_code=201))
 
     dispatch_pending_sms(fake_client)
 
@@ -105,10 +112,10 @@ def test_the_frozen_text_and_key_are_what_get_sent(fake_client, monkeypatch):
 
 
 def test_nothing_is_dispatched_while_the_feature_is_off(fake_client, monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "false")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "false")
     get_settings.cache_clear()
     _queue(fake_client)
-    calls = _answer(monkeypatch, SmsResult(outcome="sent"))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted"))
 
     dispatch_pending_sms(fake_client)
 
@@ -118,11 +125,10 @@ def test_nothing_is_dispatched_while_the_feature_is_off(fake_client, monkeypatch
 # --- ambiguous answers must never become a second message --------------
 
 
-def test_a_pending_response_is_terminal_and_never_resent(fake_client, monkeypatch):
-    """202: the provider could not confirm in time but documents the
-    message as most likely sent and charged. Resending is the duplicate."""
+def test_an_accepted_message_is_terminal_and_never_resent(fake_client, monkeypatch):
+    """Upesi has it. Offering it again is how a merchant gets two."""
     row = _queue(fake_client)
-    calls = _answer(monkeypatch, SmsResult(outcome="pending", status_code=202))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted", status_code=201))
 
     dispatch_pending_sms(fake_client)
     dispatch_pending_sms(fake_client)
@@ -131,15 +137,18 @@ def test_a_pending_response_is_terminal_and_never_resent(fake_client, monkeypatc
     assert _row(fake_client, row["id"])["status"] == "pending"
 
 
-def test_an_already_processed_response_counts_as_sent(fake_client, monkeypatch):
-    """409 already_processed. Documented: treat as already sent, do not
-    resend with a new key."""
+def test_a_duplicate_response_is_pending_and_not_sent_again(fake_client, monkeypatch):
+    """"duplicate": true - Upesi already has this reference and replayed
+    the first result. Nothing new was sent; the row is pending like any
+    other acceptance and is never offered again."""
     row = _queue(fake_client)
-    _answer(monkeypatch, SmsResult(outcome="duplicate", status_code=409))
+    calls = _answer(monkeypatch, SmsResult(outcome="duplicate", status_code=200))
 
     dispatch_pending_sms(fake_client)
+    dispatch_pending_sms(fake_client)
 
-    assert _row(fake_client, row["id"])["status"] == "sent"
+    assert len(calls) == 1
+    assert _row(fake_client, row["id"])["status"] == "pending"
 
 
 def test_an_unknown_outcome_is_retried_with_the_same_key(fake_client, monkeypatch):
@@ -170,7 +179,7 @@ def test_an_unknown_outcome_stops_at_the_attempt_ceiling(fake_client, monkeypatc
 
 def test_a_sent_message_is_never_picked_up_again(fake_client, monkeypatch):
     _queue(fake_client, status="sent")
-    calls = _answer(monkeypatch, SmsResult(outcome="sent"))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted"))
 
     dispatch_pending_sms(fake_client)
 
@@ -189,13 +198,13 @@ def test_an_abandoned_claim_returns_to_the_queue(fake_client, monkeypatch):
         locked_by="dead-worker",
         locked_until=(datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
     )
-    calls = _answer(monkeypatch, SmsResult(outcome="sent", status_code=200))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted", status_code=201))
 
     summary = dispatch_pending_sms(fake_client)
 
     assert summary["reclaimed"] == 1
     assert len(calls) == 1
-    assert _row(fake_client, row["id"])["status"] == "sent"
+    assert _row(fake_client, row["id"])["status"] == "pending"
 
 
 def test_a_live_claim_is_left_alone(fake_client, monkeypatch):
@@ -206,7 +215,7 @@ def test_a_live_claim_is_left_alone(fake_client, monkeypatch):
         locked_by="busy-worker",
         locked_until=(datetime.now(timezone.utc) + timedelta(minutes=4)).isoformat(),
     )
-    calls = _answer(monkeypatch, SmsResult(outcome="sent"))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted"))
 
     summary = dispatch_pending_sms(fake_client)
 
@@ -279,45 +288,78 @@ def test_throttling_reschedules_without_spending_an_attempt(fake_client, monkeyp
     assert saved["next_attempt_at"] > datetime.now(timezone.utc).isoformat()
 
 
-def test_a_refused_message_is_retried(fake_client, monkeypatch):
-    """502: the gateway refused it and did not charge, so retrying costs
-    nothing and may well work."""
+def test_a_rejected_message_is_parked_not_churned(fake_client, monkeypatch):
+    """Upesi returned the message as failed/rejected/dnd. The same
+    reference replays the same answer, so retrying it automatically only
+    burns requests."""
     row = _queue(fake_client)
-    _answer(monkeypatch, SmsResult(outcome="failed", status_code=502, error="refused"))
+    calls = _answer(
+        monkeypatch,
+        SmsResult(outcome="rejected", status_code=201, error_code="message_failed", error="x"),
+    )
+
+    dispatch_pending_sms(fake_client)
+    dispatch_pending_sms(fake_client)
+
+    assert len(calls) == 1
+    assert _row(fake_client, row["id"])["status"] == "failed"
+
+
+def test_paused_sending_is_retried_later_with_the_same_key(fake_client, monkeypatch):
+    """503 sending_paused: documented as nothing sent or charged, retry
+    later with the same reference."""
+    row = _queue(fake_client, idempotency_key="ipay-c-paused")
+    calls = _answer(
+        monkeypatch,
+        SmsResult(outcome="paused", status_code=503, retry_after_seconds=300, error_code="sending_paused"),
+    )
+
+    dispatch_pending_sms(fake_client)
+    saved = _row(fake_client, row["id"])
+    assert saved["status"] == "queued"
+    assert saved["next_attempt_at"] > (datetime.now(timezone.utc) + timedelta(seconds=200)).isoformat()
+
+    saved["next_attempt_at"] = datetime.now(timezone.utc).isoformat()
+    dispatch_pending_sms(fake_client)
+
+    assert [c["key"] for c in calls] == ["ipay-c-paused", "ipay-c-paused"]
+
+
+def test_a_long_pause_ends_visibly_as_failed(fake_client, monkeypatch):
+    row = _queue(fake_client, attempts=MAX_ATTEMPTS - 1)
+    _answer(monkeypatch, SmsResult(outcome="paused", status_code=503, retry_after_seconds=300))
 
     dispatch_pending_sms(fake_client)
 
-    saved = _row(fake_client, row["id"])
-    assert saved["status"] == "failed"
-    assert saved["attempts"] == 1
+    assert _row(fake_client, row["id"])["status"] == "failed"
 
 
 # --- our own budget ----------------------------------------------------
 
 
 def test_our_rate_limit_requeues_rather_than_failing(fake_client, monkeypatch):
-    """The account limit is 300/minute and we reserve headroom under it.
+    """Upesi's documented limit is 10/second and we stay well under it.
     A message held back by our own budget has not failed and must not
     spend an attempt."""
-    monkeypatch.setenv("OASIS_SMS_RATE_LIMIT_PER_MINUTE", "1")
+    monkeypatch.setenv("UPESI_SMS_RATE_LIMIT_PER_MINUTE", "1")
     get_settings.cache_clear()
     first = _queue(fake_client)
     second = _queue(fake_client)
-    calls = _answer(monkeypatch, SmsResult(outcome="sent", status_code=200))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted", status_code=201))
 
     dispatch_pending_sms(fake_client)
 
     assert len(calls) == 1
     statuses = {_row(fake_client, r["id"])["status"] for r in (first, second)}
-    assert statuses == {"sent", "queued"}
+    assert statuses == {"pending", "queued"}
 
 
 def test_the_batch_is_bounded(fake_client, monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_BATCH_SIZE", "2")
+    monkeypatch.setenv("UPESI_SMS_BATCH_SIZE", "2")
     get_settings.cache_clear()
     for _ in range(5):
         _queue(fake_client)
-    calls = _answer(monkeypatch, SmsResult(outcome="sent", status_code=200))
+    calls = _answer(monkeypatch, SmsResult(outcome="accepted", status_code=201))
 
     dispatch_pending_sms(fake_client)
 
@@ -331,9 +373,9 @@ def test_transactional_messages_are_drained_before_announcements(fake_client, mo
     _queue(fake_client, body="alert")
     order: list[str] = []
 
-    def _send(*, to, sender, message, idempotency_key, dry_run=False):
+    def _send(*, to, sender, message, idempotency_key):
         order.append(message)
-        return SmsResult(outcome="sent", status_code=200)
+        return SmsResult(outcome="accepted", status_code=201)
 
     monkeypatch.setattr(sms_dispatch, "send_sms", _send)
     dispatch_pending_sms(fake_client)
@@ -342,48 +384,6 @@ def test_transactional_messages_are_drained_before_announcements(fake_client, mo
 
 
 # --- the adapter's own classification ----------------------------------
-
-
-class _Response:
-    def __init__(self, status_code, body=None, headers=None):
-        self.status_code = status_code
-        self._body = body if body is not None else {}
-        self.headers = headers or {}
-
-    def json(self):
-        return self._body
-
-
-@pytest.mark.parametrize(
-    ("status_code", "body", "expected"),
-    [
-        (200, {"status": "sent"}, "sent"),
-        (200, {"status": "sent", "idempotent_replay": True}, "duplicate"),
-        (202, {"status": "pending"}, "pending"),
-        (202, {"status": "processing", "background": True}, "pending"),
-        (409, {"already_processed": True}, "duplicate"),
-        (429, {"retry_after_seconds": 12}, "throttled"),
-        (402, {"credits_required": 5, "credits_available": 0}, "no_credits"),
-        (403, {"error": "sender not approved"}, "config"),
-        (422, {"idempotency_key_reused": True}, "config"),
-        (400, {"error": "invalid numbers"}, "config"),
-        (502, {"status": "failed"}, "failed"),
-        (503, {}, "failed"),
-        (500, {}, "unknown"),
-    ],
-)
-def test_every_documented_response_maps_to_the_right_outcome(status_code, body, expected):
-    result = sms_provider._classify(_Response(status_code, body))
-    assert result.outcome == expected
-
-
-def test_the_replay_header_alone_is_enough_to_mean_duplicate():
-    result = sms_provider._classify(
-        _Response(200, {"status": "sent"}, {"Idempotent-Replayed": "true"})
-    )
-    assert result.outcome == "duplicate"
-
-
-def test_a_throttle_respects_retry_after():
-    result = sms_provider._classify(_Response(429, {}, {"Retry-After": "45"}))
-    assert result.retry_after_seconds == 45
+#
+# Upesi request/response mapping, redirects, timeouts and leak checks live
+# in tests/test_upesi_sms_provider.py, against an httpx.MockTransport.
