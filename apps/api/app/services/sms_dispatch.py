@@ -27,7 +27,6 @@ from datetime import datetime, timedelta, timezone
 from supabase import Client
 
 from app.config import get_settings
-from app.core.time import utc_now_iso
 from app.services.sms_provider import (
     RateLimitExceededError,
     SmsNotConfigured,
@@ -73,9 +72,10 @@ DISPATCHED_PURPOSES = tuple(purpose for purpose, _ in _DISPATCH_ORDER)
 
 _WORKER = f"sms-{uuid.uuid4().hex[:8]}"
 
-# Long enough for the provider's own 180s timeout plus room to save the
-# result. Shorter than this and a slow-but-healthy send would have its row
-# reclaimed while still in flight.
+# Far longer than the provider request timeout (UPESI_SMS_TIMEOUT_SECONDS,
+# clamped to at most 60s) plus room to save the result. Shorter than the
+# timeout and a slow-but-healthy send would have its row reclaimed while
+# still in flight.
 _LOCK_SECONDS = 300
 
 # Stops at 5 attempts. Past that a message about a payment is too old to
@@ -170,29 +170,40 @@ def _record(client: Client, row: dict, result: SmsResult) -> None:
         "provider_status": result.provider_status,
         "last_error": result.error,
     }
-    if result.provider_sms_log_id:
-        update["provider_sms_log_id"] = result.provider_sms_log_id
     if result.provider_ref:
+        # Upesi's message_id. The only provider identifier kept; the raw
+        # response is never stored.
         update["provider_ref"] = result.provider_ref
     if result.credits_used is not None:
         update["credits_used"] = result.credits_used
 
-    if result.outcome in ("sent", "duplicate"):
-        update["status"] = "sent"
-        update["sent_at"] = utc_now_iso()
-        update["last_error"] = None
-    elif result.outcome == "pending":
-        # Documented as most likely sent and charged. Terminal for us:
-        # resending would be the duplicate we are trying to avoid. A
-        # provider callback may later move it on.
+    if result.outcome in ("accepted", "duplicate"):
+        # Upesi has the message (queued, scheduled or submitted). That is
+        # NOT delivery: Upesi documents no delivery callback and nothing
+        # here polls for one, so the row stays 'pending' - "accepted,
+        # delivery unconfirmed" - for good. Terminal for the dispatcher:
+        # it is never claimed again, and the Super Admin retry refuses
+        # it. sent_at stays empty because nothing confirmed a send to a
+        # handset.
         update["status"] = "pending"
-    elif result.outcome in ("config", "no_credits"):
-        # Visibly stuck rather than quietly churning. Neither improves by
-        # being retried, and a retry storm against a 402 is exactly what
-        # the brief warns about.
+        update["last_error"] = None
+    elif result.outcome in ("config", "no_credits", "rejected"):
+        # Visibly stuck rather than quietly churning. None improves by
+        # being retried - a rejected message replays the same rejection
+        # for the same reference - and a retry storm against a 402 is
+        # exactly what the brief warns about.
         update["status"] = "failed"
         update["next_attempt_at"] = (_now() + timedelta(days=3650)).isoformat()
         update["attempts"] = MAX_ATTEMPTS
+    elif result.outcome == "paused":
+        # Upesi paused sending: documented as nothing sent and nothing
+        # charged, retry later with the same reference. Counts as an
+        # attempt so a long pause ends visibly as 'failed' (which a Super
+        # Admin can requeue) instead of retrying forever.
+        update["status"] = "queued" if attempts < MAX_ATTEMPTS else "failed"
+        update["next_attempt_at"] = (
+            _now() + timedelta(seconds=result.retry_after_seconds or 300)
+        ).isoformat()
     elif result.outcome == "throttled":
         update["status"] = "queued"
         # Does not count as an attempt: the provider refused to look at
@@ -264,14 +275,14 @@ def dispatch_pending_sms(client: Client) -> dict:
     settings = get_settings()
     summary = {"reclaimed": 0, "alerts": 0, "announcements": 0, "outcomes": {}}
 
-    if not settings.oasis_sms_enabled:
+    if not settings.upesi_sms_enabled:
         return summary
 
     summary["reclaimed"] = _release_expired_claims(client)
 
-    alert_budget = settings.oasis_sms_batch_size
+    alert_budget = settings.upesi_sms_batch_size
     announcement_budget = min(
-        settings.oasis_sms_announcement_batch_size, settings.oasis_sms_batch_size
+        settings.upesi_sms_announcement_batch_size, settings.upesi_sms_batch_size
     )
 
     # Transactional messages first, announcements after, so a bulk send

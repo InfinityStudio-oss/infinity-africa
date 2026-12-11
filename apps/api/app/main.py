@@ -407,17 +407,17 @@ def _start_daily_summary_task() -> asyncio.Task | None:
 def _start_sms_dispatch_task() -> asyncio.Task | None:
     """Two switches, both of which must be on.
 
-    OASIS_SMS_ENABLED is the feature flag and the rollback: turning it off
+    UPESI_SMS_ENABLED is the feature flag and the rollback: turning it off
     stops dispatch while leaving every queued row and all history intact.
     The interval is the same opt-in shape as the other sweeps, so tests
     and local dev never reach a real SMS provider in the background.
     """
-    interval = settings.oasis_sms_dispatch_interval_seconds
-    if not settings.oasis_sms_enabled or interval <= 0:
+    interval = settings.upesi_sms_dispatch_interval_seconds
+    if not settings.upesi_sms_enabled or interval <= 0:
         logger.info(
-            "sms_dispatch_scheduler_disabled interval_seconds=%s oasis_sms_enabled=%s",
+            "sms_dispatch_scheduler_disabled interval_seconds=%s upesi_sms_enabled=%s",
             interval,
-            settings.oasis_sms_enabled,
+            settings.upesi_sms_enabled,
         )
         return None
     logger.info("sms_dispatch_scheduler_started interval_seconds=%s", interval)
@@ -615,7 +615,8 @@ app.include_router(developer_docs.router, prefix="/v1")
 app.include_router(admin_referrals.router, prefix="/v1")
 app.include_router(merchant_webhooks.router, prefix="/v1")
 app.include_router(admin_sms.router, prefix="/v1")
-app.include_router(admin_sms.callback_router, prefix="/v1")  # /v1/sms/callbacks/oasis
+# No SMS provider callback route: Upesi documents no delivery callback
+# (see app/routers/admin_sms.py and docs/SMS_NOTIFICATIONS.md).
 app.include_router(system.router, prefix="/v1")
 app.include_router(auth_actions.router, prefix="/v1")
 app.include_router(public_inquiries.router, prefix="/v1")

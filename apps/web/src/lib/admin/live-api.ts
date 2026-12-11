@@ -44,7 +44,6 @@ import type {
   MerchantUserRow,
   PricingRuleRow,
   AdminSmsCampaignRow,
-  AdminSmsDryRun,
   AdminSmsMessageRow,
   AdminSmsOverview,
   AdminSmsPreview,
@@ -531,15 +530,6 @@ export async function previewAdminSms(input: {
   merchant_ids?: string[] | null;
 }): Promise<AdminSmsPreview> {
   return apiWrite<AdminSmsPreview>("/v1/admin/sms/preview", "POST", input);
-}
-
-/** Asks the provider to price the message. Sends nothing, charges
- * nothing and consumes no idempotency key. */
-export async function dryRunAdminSms(input: {
-  body: string;
-  merchant_ids?: string[] | null;
-}): Promise<AdminSmsDryRun> {
-  return apiWrite<AdminSmsDryRun>("/v1/admin/sms/dry-run", "POST", input);
 }
 
 export async function createAdminSmsCampaign(input: {

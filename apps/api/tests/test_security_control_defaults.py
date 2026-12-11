@@ -145,9 +145,9 @@ def test_an_empty_mfa_value_is_not_accepted_as_an_opt_out():
 def test_an_unreadable_ordinary_flag_still_falls_back_to_its_default(garbage):
     """The outage fix must survive: a mistyped *feature* flag still degrades
     to the field default rather than failing closed or raising."""
-    settings = build(environment="development", oasis_sms_enabled=garbage)
+    settings = build(environment="development", upesi_sms_enabled=garbage)
 
-    assert settings.oasis_sms_enabled is Settings.model_fields["oasis_sms_enabled"].default
+    assert settings.upesi_sms_enabled is Settings.model_fields["upesi_sms_enabled"].default
 
 
 # --- 2. absence in production fails closed -----------------------------

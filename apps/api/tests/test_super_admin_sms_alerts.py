@@ -47,7 +47,7 @@ def on(monkeypatch):
     monkeypatch.setenv("SUPER_ADMIN_SMS_NEW_MERCHANT_ENABLED", "true")
     monkeypatch.setenv("SUPER_ADMIN_SMS_WITHDRAWAL_REQUEST_ENABLED", "true")
     monkeypatch.setenv("SUPER_ADMIN_SMS_RECIPIENTS", RECIPIENT)
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -410,8 +410,8 @@ def dispatchable(on, monkeypatch):
     """The alerts enabled AND the worker switched on, which the tests
     above deliberately do not need - and which is exactly why they all
     passed while nothing was ever sent."""
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_BATCH_SIZE", "50")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_BATCH_SIZE", "50")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -423,7 +423,7 @@ def _capture(monkeypatch):
     sent: list[dict] = []
     monkeypatch.setattr(
         "app.services.sms_dispatch.send_sms",
-        lambda **kw: sent.append(kw) or SmsResult(outcome="sent", status_code=200),
+        lambda **kw: sent.append(kw) or SmsResult(outcome="accepted", status_code=201),
     )
     return sent
 
@@ -453,7 +453,7 @@ def test_a_withdrawal_alert_is_actually_dispatched(fake_client, dispatchable, mo
     assert len(sent) == 1, "the alert was queued and no sweep ever looked for it"
     assert sent[0]["to"] == RECIPIENT
     assert "Juma Traders Ltd requested TZS 150,000" in sent[0]["message"]
-    assert _queued(fake_client, "admin_withdrawal_request")[0]["status"] == "sent"
+    assert _queued(fake_client, "admin_withdrawal_request")[0]["status"] == "pending"
 
 
 def test_a_new_merchant_alert_is_actually_dispatched(fake_client, dispatchable, monkeypatch):
@@ -468,4 +468,4 @@ def test_a_new_merchant_alert_is_actually_dispatched(fake_client, dispatchable, 
 
     assert len(sent) == 1, "the alert was queued and no sweep ever looked for it"
     assert sent[0]["to"] == RECIPIENT
-    assert _queued(fake_client, "admin_new_merchant")[0]["status"] == "sent"
+    assert _queued(fake_client, "admin_new_merchant")[0]["status"] == "pending"

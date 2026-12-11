@@ -32,9 +32,9 @@ The link is used byte-for-byte as configured. In HTML it is entity-escaped
 | Event | Channel | Template | Existing switch |
 | --- | --- | --- | --- |
 | Merchant approval (`POST /v1/admin/onboarding/{submission_id}/approve` and `PATCH /v1/admin/onboarding/{merchant_id}/approve`, both via `approve_onboarding_submission`) | Email | `send_merchant_welcome_email` (to `contact_email`) | always sends |
-| | SMS | `render_welcome` (welcome, once per merchant ever) | `OASIS_SMS_ENABLED` + `OASIS_SMS_WELCOME_ENABLED` |
+| | SMS | `render_welcome` (welcome, once per merchant ever) | `UPESI_SMS_ENABLED` + `UPESI_SMS_WELCOME_ENABLED` |
 | Withdrawal confirmed `SUCCESS`: manual approval, automated policy, retry, provider callback, status refresh, reconciliation sweep (all reach the two `SUCCESS` branches in `disbursements.py`) | Email | `send_withdrawal_success_email` (to the notification address, falling back to `contact_email`) | `SEND_MERCHANT_WITHDRAWAL_EMAILS` |
-| | SMS | `render_withdrawal_complete` (once per withdrawal) | `OASIS_SMS_ENABLED` + `OASIS_SMS_WITHDRAWAL_ENABLED` |
+| | SMS | `render_withdrawal_complete` (once per withdrawal) | `UPESI_SMS_ENABLED` + `UPESI_SMS_WITHDRAWAL_ENABLED` |
 
 Recipients are unchanged: the same single business address and number each
 message already used.

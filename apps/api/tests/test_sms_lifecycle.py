@@ -42,11 +42,11 @@ from tests.factories import create_merchant
 
 @pytest.fixture(autouse=True)
 def _sms_on(monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_WELCOME_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_WITHDRAWAL_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
-    monkeypatch.setenv("OASIS_SMS_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_WELCOME_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_WITHDRAWAL_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_API_KEY", "test-key-not-real")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -176,7 +176,7 @@ def test_the_worker_actually_sends_every_purpose_it_is_given(fake_client, monkey
     sent: list[str] = []
     monkeypatch.setattr(
         "app.services.sms_dispatch.send_sms",
-        lambda **kw: sent.append(kw["message"]) or SmsResult(outcome="sent", status_code=200),
+        lambda **kw: sent.append(kw["message"]) or SmsResult(outcome="accepted", status_code=201),
     )
 
     for purpose in DISPATCHED_PURPOSES:
@@ -208,7 +208,7 @@ def test_the_worker_dispatches_a_real_welcome_end_to_end(fake_client, monkeypatc
     sent: list[str] = []
     monkeypatch.setattr(
         "app.services.sms_dispatch.send_sms",
-        lambda **kw: sent.append(kw["message"]) or SmsResult(outcome="sent", status_code=200),
+        lambda **kw: sent.append(kw["message"]) or SmsResult(outcome="accepted", status_code=201),
     )
     merchant = _merchant(fake_client)
 
@@ -217,7 +217,7 @@ def test_the_worker_dispatches_a_real_welcome_end_to_end(fake_client, monkeypatc
 
     assert len(sent) == 1
     assert "Karibu InfinityPay!" in sent[0]
-    assert _rows(fake_client, "welcome")[0]["status"] == "sent"
+    assert _rows(fake_client, "welcome")[0]["status"] == "pending"
 
 
 def test_the_worker_dispatches_a_real_payout_confirmation_end_to_end(fake_client, monkeypatch):
@@ -226,7 +226,7 @@ def test_the_worker_dispatches_a_real_payout_confirmation_end_to_end(fake_client
     sent: list[str] = []
     monkeypatch.setattr(
         "app.services.sms_dispatch.send_sms",
-        lambda **kw: sent.append(kw["message"]) or SmsResult(outcome="sent", status_code=200),
+        lambda **kw: sent.append(kw["message"]) or SmsResult(outcome="accepted", status_code=201),
     )
     merchant = _merchant(fake_client)
     disbursement, transaction, _c = _payout(fake_client, merchant)
@@ -238,7 +238,7 @@ def test_the_worker_dispatches_a_real_payout_confirmation_end_to_end(fake_client
 
     assert len(sent) == 1
     assert "Umepokea TZS" in sent[0]
-    assert _rows(fake_client, "withdrawal_complete")[0]["status"] == "sent"
+    assert _rows(fake_client, "withdrawal_complete")[0]["status"] == "pending"
 
 
 def test_a_retired_purpose_is_not_dispatched(fake_client, monkeypatch):
@@ -319,7 +319,7 @@ def test_the_welcome_makes_no_claim_about_fees(fake_client):
     assert "bure" not in text.lower()
 
 def test_the_welcome_respects_its_own_switch(fake_client, monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_WELCOME_ENABLED", "false")
+    monkeypatch.setenv("UPESI_SMS_WELCOME_ENABLED", "false")
     get_settings.cache_clear()
     merchant = _merchant(fake_client)
 
@@ -453,7 +453,7 @@ def test_no_snapshot_means_no_message_rather_than_a_guess(fake_client):
 
 
 def test_the_withdrawal_message_respects_its_own_switch(fake_client, monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_WITHDRAWAL_ENABLED", "false")
+    monkeypatch.setenv("UPESI_SMS_WITHDRAWAL_ENABLED", "false")
     get_settings.cache_clear()
     merchant = _merchant(fake_client)
     disbursement, transaction, _c = _payout(fake_client, merchant)
@@ -468,7 +468,7 @@ def test_the_withdrawal_message_respects_its_own_switch(fake_client, monkeypatch
 def test_the_two_switches_are_independent(fake_client, monkeypatch):
     """A platform sending welcomes must be able to not send payout
     confirmations, and the other way round."""
-    monkeypatch.setenv("OASIS_SMS_WITHDRAWAL_ENABLED", "false")
+    monkeypatch.setenv("UPESI_SMS_WITHDRAWAL_ENABLED", "false")
     get_settings.cache_clear()
     merchant = _merchant(fake_client)
     disbursement, transaction, _c = _payout(fake_client, merchant)

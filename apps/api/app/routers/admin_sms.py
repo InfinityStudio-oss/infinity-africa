@@ -1,25 +1,25 @@
-"""Super Admin SMS — /v1/admin/sms/*, plus the provider callback.
+"""Super Admin SMS — /v1/admin/sms/*.
 
 Every route here is Super Admin only, including the read-only ones: an
 SMS list carries merchant phone numbers and message bodies, which is not
 something a merchant should see about other merchants.
 
-The one exception is the provider callback at the bottom, which is
-unauthenticated by necessity and authenticated instead by an HMAC over
-the raw request bytes.
+There is no provider callback route. The previous provider's
+HMAC-signed /v1/sms/callbacks/oasis was removed with the move to Upesi
+SMS, whose documentation describes no delivery callback and no way to
+verify one. An unauthenticated endpoint that changes message state on the
+word of an unsigned POST is not something to keep "just in case".
 
 Nothing in this router can change a payment. The retry endpoint requeues
 a message; the send endpoint queues messages. Neither touches a ledger,
 transaction or collection row.
 """
 
-import hashlib
-import hmac
 import logging
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 
 from app.auth import require_super_admin
@@ -39,13 +39,12 @@ from app.services.sms_campaigns import (
     update_draft,
 )
 from app.services.sms_dispatch import MAX_ATTEMPTS
-from app.services.sms_provider import get_balance, send_sms
+from app.services.sms_provider import MAX_PARTS, get_balance
 from app.services.sms_text import message_cost
 
 logger = logging.getLogger("infinity.sms")
 
 router = APIRouter(prefix="/admin/sms", tags=["admin-sms"])
-callback_router = APIRouter(prefix="/sms", tags=["sms-callbacks"])
 
 
 def _mask_phone(value: str | None) -> str:
@@ -98,9 +97,9 @@ def sms_overview(admin: Annotated[AuthenticatedUser, Depends(require_super_admin
     settings = get_settings()
     return APIResponse(
         data={
-            "enabled": settings.oasis_sms_enabled,
-            "sender_id": settings.oasis_sms_sender_id or None,
-            "dispatch_interval_seconds": settings.oasis_sms_dispatch_interval_seconds,
+            "enabled": settings.upesi_sms_enabled,
+            "sender_id": settings.upesi_sms_sender_id or None,
+            "dispatch_interval_seconds": settings.upesi_sms_dispatch_interval_seconds,
             "counts": counts,
             "oldest_waiting_at": min(waiting) if waiting else None,
             "queue_depth": len(waiting),
@@ -241,51 +240,35 @@ def dry_run(
     payload: PreviewInput,
     admin: Annotated[AuthenticatedUser, Depends(require_super_admin)],
 ):
-    """Ask the provider what this message would actually cost.
+    """A local cost estimate. Never calls the provider.
 
-    The /preview figures are our own arithmetic over the rendered text.
-    This is the only thing that confirms them: the provider runs every
-    check it would run for a real send - sender approval, encoding,
-    segment count, credit sufficiency - and returns the quote without
-    sending, charging, logging, or consuming the idempotency key.
+    Upesi documents no dry-run or quote endpoint - every call to its send
+    endpoint is a real, chargeable SMS - so nothing here can be confirmed
+    by the provider. This returns the same arithmetic as /preview, labelled
+    as an estimate: parts from our own GSM-7/UCS-2 count, one credit per
+    part per recipient, and TZS at the configured estimate-only tariff.
 
-    Sends to a single recipient because a quote is per-message; multiply
-    by the recipient count from /preview for the campaign total.
+    It does not check the credit balance or sender approval. The balance
+    is a separate, display-only lookup on /overview and /settings.
     """
-    settings = get_settings()
-    if not settings.oasis_sms_api_key or not settings.oasis_sms_sender_id:
-        raise ValidationAPIError(
-            "An API key and an approved sender ID are both needed before a cost can be checked."
-        )
-
     client = get_supabase_admin()
     ids = [str(m) for m in payload.merchant_ids] if payload.merchant_ids is not None else None
     resolved = preview_campaign(client, body=payload.body, merchant_ids=ids)
-    recipients = resolved["recipients"]
-    if not recipients:
-        raise ValidationAPIError("Nobody would receive this, so there is nothing to price.")
-
-    result = send_sms(
-        to=recipients[0]["phone"],
-        sender=settings.oasis_sms_sender_id,
-        message=payload.body,
-        # Never used on a dry run - the provider documents it as not
-        # consuming a key - but the signature requires one.
-        idempotency_key="dry-run",
-        dry_run=True,
-    )
-    if result.outcome != "dry_run":
-        raise ValidationAPIError(result.error or "The provider could not price this message.")
-
-    per_message = result.credits_required
+    segments = resolved["segments_per_message"]
+    count = resolved["recipient_count"]
     return APIResponse(
         data={
-            "confirmed_by_provider": True,
-            "recipient_count": resolved["recipient_count"],
-            "segments_per_message": result.segments,
-            "credits_per_message": per_message,
-            "credits_total": (per_message * resolved["recipient_count"]) if per_message else None,
-            "enough_credits": result.enough_credits,
+            "estimate_only": True,
+            "confirmed_by_provider": False,
+            "recipient_count": count,
+            "segments_per_message": segments,
+            "credits_per_message": segments,
+            "credits_total": segments * count,
+            "estimated_cost_tzs": resolved["estimated_cost_tzs"],
+            "within_provider_part_limit": segments <= MAX_PARTS,
+            # Deliberately unknown: an estimate cannot say whether the
+            # account has enough credits or whether the sender is approved.
+            "enough_credits": None,
         }
     )
 
@@ -409,28 +392,34 @@ def sms_settings(admin: Annotated[AuthenticatedUser, Depends(require_super_admin
     """Operational settings, read-only.
 
     Deliberately exposes no key material: whether a key is configured,
-    never the key itself, and the same for the callback secret. These are
-    environment variables on the API service, so changing them is a
-    deployment action rather than a form.
+    never the key itself. These are environment variables on the API
+    service, so changing them is a deployment action rather than a form.
     """
     settings = get_settings()
     return APIResponse(
         data={
-            "enabled": settings.oasis_sms_enabled,
+            "enabled": settings.upesi_sms_enabled,
             # The two automatic messages, each switchable on its own.
             # Collection alerts are absent because they no longer exist -
             # retired 2026-10-17 for cost, not switched off.
-            "welcome_enabled": settings.oasis_sms_welcome_enabled,
-            "withdrawal_enabled": settings.oasis_sms_withdrawal_enabled,
-            "credit_cost_tzs": str(settings.oasis_sms_credit_cost_tzs),
-            "sender_id": settings.oasis_sms_sender_id or None,
-            "api_key_configured": bool(settings.oasis_sms_api_key),
-            "callback_secret_configured": bool(settings.oasis_sms_webhook_secret),
-            "dispatch_interval_seconds": settings.oasis_sms_dispatch_interval_seconds,
-            "rate_limit_per_minute": settings.oasis_sms_rate_limit_per_minute,
-            "batch_size": settings.oasis_sms_batch_size,
-            "announcement_batch_size": settings.oasis_sms_announcement_batch_size,
+            "welcome_enabled": settings.upesi_sms_welcome_enabled,
+            "withdrawal_enabled": settings.upesi_sms_withdrawal_enabled,
+            "provider": "Upesi SMS",
+            # Estimate-only tariff; never confirmed by the provider.
+            "credit_cost_tzs": str(settings.upesi_sms_estimated_credit_cost_tzs),
+            "credit_cost_is_estimate": True,
+            "sender_id": settings.upesi_sms_sender_id or None,
+            "api_key_configured": bool(settings.upesi_sms_api_key),
+            # Upesi documents no delivery callback, and delivery-status
+            # polling is not implemented, so an accepted message is never
+            # confirmed as delivered.
+            "delivery_status_available": False,
+            "dispatch_interval_seconds": settings.upesi_sms_dispatch_interval_seconds,
+            "rate_limit_per_minute": settings.upesi_sms_rate_limit_per_minute,
+            "batch_size": settings.upesi_sms_batch_size,
+            "announcement_batch_size": settings.upesi_sms_announcement_batch_size,
             "max_attempts": MAX_ATTEMPTS,
+            "max_parts": MAX_PARTS,
             "provider_credits": get_balance(),
         }
     )
@@ -444,120 +433,3 @@ def segments(
     """Encoding and part count for an arbitrary body, so the Compose box
     can show the cost as it is typed without resolving recipients."""
     return APIResponse(data=message_cost(payload.body))
-
-
-# --- provider callbacks ------------------------------------------------
-
-
-@callback_router.post("/callbacks/oasis", response_model=APIResponse[dict])
-async def oasis_callback(request: Request):
-    """Delivery notifications from the provider.
-
-    Unauthenticated by necessity and authenticated by HMAC instead: the
-    signature is computed over the *raw* bytes, before any parsing, because
-    re-serialising JSON changes the bytes and would make every valid
-    signature fail.
-
-    Acknowledges only after the event is durably stored, and deduplicates
-    on the provider's event id — the provider retries at 1min, 5min, 30min,
-    2h and 12h, so the same event arrives repeatedly by design.
-
-    Never changes a payment. A delivery notification updates an
-    sms_messages row and nothing else.
-    """
-    settings = get_settings()
-    raw = await request.body()
-
-    if not settings.oasis_sms_webhook_secret:
-        # No secret configured means we cannot tell a real callback from
-        # anyone's POST, so we accept nothing. Safer than a permissive
-        # default on an endpoint that exists to be called by strangers.
-        logger.warning("sms_callback_rejected reason=no_secret_configured")
-        raise ValidationAPIError("SMS callbacks are not configured.")
-
-    signature = request.headers.get("X-BulkSMS-Signature", "")
-    expected = hmac.new(
-        settings.oasis_sms_webhook_secret.encode(), raw, hashlib.sha256
-    ).hexdigest()
-    # Constant time, as the provider documents: a timing-variable compare
-    # on an HMAC leaks the expected value a byte at a time.
-    if not hmac.compare_digest(signature.strip().lower(), expected):
-        logger.warning("sms_callback_rejected reason=bad_signature")
-        raise ValidationAPIError("Invalid signature.")
-
-    event_id = request.headers.get("X-BulkSMS-Event-Id") or ""
-    event_name = request.headers.get("X-BulkSMS-Event") or ""
-    try:
-        payload = await request.json()
-    except Exception:  # noqa: BLE001
-        payload = {}
-
-    if not event_id:
-        raise ValidationAPIError("Missing event id.")
-
-    client = get_supabase_admin()
-    log_id = str(payload.get("sms_log_id") or payload.get("id") or "") or None
-
-    try:
-        client.table("sms_provider_events").insert(
-            {
-                "event_id": event_id,
-                "event_name": event_name or str(payload.get("event") or "unknown"),
-                "provider_sms_log_id": log_id,
-                "payload": payload if isinstance(payload, dict) else {},
-            }
-        ).execute()
-    except Exception:  # noqa: BLE001 — unique event_id: a retry of one we have
-        return APIResponse(data={"status": "duplicate"})
-
-    _apply_callback(client, event_name=event_name, log_id=log_id, payload=payload)
-    return APIResponse(data={"status": "accepted"})
-
-
-_CALLBACK_STATUS = {
-    # The provider's own wording. "delivered" means the gateway accepted
-    # it, which is not a handset receipt — so it maps to 'sent', the same
-    # state a 200 produces, rather than to anything stronger.
-    "sms.delivered": "sent",
-    "sms.pending": "pending",
-    "sms.failed": "failed",
-}
-
-
-def _apply_callback(client, *, event_name: str, log_id: str | None, payload: dict) -> None:
-    """Move the message on, if we can find it and the event is newer.
-
-    A callback can arrive before the send response has been saved, in
-    which case there is no row carrying this log id yet. The event is
-    already stored, so nothing is lost — it simply does not apply to
-    anything, and the send result will set the state a moment later.
-    """
-    if event_name == "credits.low":
-        logger.error("sms_provider_credits_low balance=%s", payload.get("balance"))
-        return
-
-    new_status = _CALLBACK_STATUS.get(event_name)
-    if not new_status or not log_id:
-        return
-
-    rows = (
-        client.table("sms_messages")
-        .select("id,provider_event_at,status")
-        .eq("provider_sms_log_id", log_id)
-        .execute()
-        .data
-        or []
-    )
-    if not rows:
-        return
-    message = rows[0]
-
-    # Older events must not overwrite newer state. The provider retries
-    # for up to 12 hours, so a stale 'pending' can easily arrive after a
-    # 'failed' that superseded it.
-    if message.get("provider_event_at"):
-        return
-
-    client.table("sms_messages").update(
-        {"status": new_status, "provider_event_at": utc_now_iso()}
-    ).eq("id", message["id"]).execute()
