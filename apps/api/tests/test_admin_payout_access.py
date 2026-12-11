@@ -532,3 +532,84 @@ def test_disabling_the_sandbox_stops_the_partner_api(fake_client):
     )
 
     assert response.status_code >= 400, response.text
+
+
+# --- the payouts list ----------------------------------------------------------
+#
+# GET /v1/admin/payouts asked PaginationParams for `.offset`, which it has
+# never had (it has start/end). Every request was a 500 from 2026-11-22
+# until this was caught by Sentry (INFINITYPAY-API-2K); nothing tested it.
+
+
+def _payout(fake_client, merchant_id, *, status="needs_reconciliation", environment="live"):
+    return fake_client.seed(
+        "payouts",
+        {
+            "merchant_id": str(merchant_id),
+            "environment": environment,
+            "beneficiary_id": str(uuid.uuid4()),
+            "amount": "1000.00",
+            "fee_amount": "0.00",
+            "total_debit": "1000.00",
+            "currency": "TZS",
+            "status": status,
+            "provider_reference": f"PO-{uuid.uuid4().hex[:12]}",
+        },
+    )
+
+
+def test_the_payouts_list_loads(fake_client):
+    merchant_id = _merchant(fake_client)
+    payout = _payout(fake_client, merchant_id)
+    admin_id = _admin(fake_client)
+
+    response = client.get("/v1/admin/payouts", headers=_headers(admin_id))
+
+    assert response.status_code == 200, response.text
+    rows = response.json()["data"]
+    assert [r["id"] for r in rows] == [payout["id"]]
+    assert rows[0]["merchant_id"] == str(merchant_id)
+
+
+def test_the_payouts_list_defaults_to_the_ones_needing_a_human(fake_client):
+    merchant_id = _merchant(fake_client)
+    stuck = _payout(fake_client, merchant_id)
+    _payout(fake_client, merchant_id, status="completed")
+    admin_id = _admin(fake_client)
+
+    default = client.get("/v1/admin/payouts", headers=_headers(admin_id))
+    everything = client.get(
+        "/v1/admin/payouts", params={"status_filter": "all"}, headers=_headers(admin_id)
+    )
+
+    assert [r["id"] for r in default.json()["data"]] == [stuck["id"]]
+    assert len(everything.json()["data"]) == 2
+
+
+def test_the_payouts_list_pages_newest_first(fake_client):
+    merchant_id = _merchant(fake_client)
+    oldest, middle, newest = (_payout(fake_client, merchant_id) for _ in range(3))
+    admin_id = _admin(fake_client)
+
+    pages = [
+        client.get(
+            "/v1/admin/payouts",
+            params={"page": page, "page_size": 2},
+            headers=_headers(admin_id),
+        ).json()
+        for page in (1, 2)
+    ]
+
+    assert [r["id"] for r in pages[0]["data"]] == [newest["id"], middle["id"]]
+    assert [r["id"] for r in pages[1]["data"]] == [oldest["id"]]
+    assert pages[0]["meta"]["total"] == 3
+
+
+def test_the_payouts_list_needs_a_super_admin_with_mfa(fake_client):
+    merchant_id = _merchant(fake_client)
+    _payout(fake_client, merchant_id)
+    admin_id = _admin(fake_client)
+
+    response = client.get("/v1/admin/payouts", headers=auth_headers(admin_id))
+
+    assert response.status_code == 403, response.text

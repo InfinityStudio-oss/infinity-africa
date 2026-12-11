@@ -641,7 +641,7 @@ def list_payouts_for_admin(
 
     result = (
         query.order("created_at", desc=True)
-        .range(pagination.offset, pagination.offset + pagination.page_size - 1)
+        .range(pagination.start, pagination.end)
         .execute()
     )
     rows = result.data or []
