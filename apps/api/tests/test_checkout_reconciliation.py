@@ -592,3 +592,60 @@ def test_processing_is_a_real_allowed_collections_status(fake_client):
         / "20260814090009_collections.sql"
     ).read_text()
     assert "'processing'" in migration
+
+
+def test_reconcile_pending_sweep_shares_its_batch_across_merchants(fake_client, monkeypatch):
+    """One merchant's backlog must not take every slot in the sweep.
+
+    2026-12-11: a single merchant's ~1,000 unanswered pushes sat at the
+    head of the due queue, and every other merchant's payments waited
+    behind them for up to an hour. Here merchant A has five overdue
+    payments, all due before merchant B's two, and the batch holds four:
+    B must still get its slots."""
+    from app.config import get_settings
+    import app.services.checkout_reconciliation as reconciliation_module
+
+    monkeypatch.setattr(get_settings(), "selcom_reconcile_batch_size", 4)
+    flooding, quiet = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def _seed(merchant_id, due_at):
+        return fake_client.seed(
+            "collections",
+            {
+                "merchant_id": merchant_id,
+                "status": "processing",
+                "amount": "500.00",
+                "currency": "TZS",
+                "method": "STK_PUSH",
+                "checkout_order_id": str(uuid.uuid4()),
+                "created_at": "2026-12-11T16:00:00+00:00",
+                "next_check_at": due_at,
+            },
+        )
+
+    flood_rows = [_seed(flooding, f"2026-12-11T16:0{minute}:00+00:00") for minute in range(5)]
+    quiet_rows = [_seed(quiet, f"2026-12-11T16:1{minute}:00+00:00") for minute in range(2)]
+
+    checked: list[str] = []
+
+    async def _record(client, *, collection_id):
+        checked.append(str(collection_id))
+        return {"status": "processing"}
+
+    monkeypatch.setattr(reconciliation_module, "refresh_checkout_collection_status", _record)
+
+    summary = asyncio.run(reconcile_pending_checkout_collections(fake_client))
+
+    assert summary == {"checked": 4, "resolved": 0, "still_pending": 4}
+    assert set(checked) >= {row["id"] for row in quiet_rows}, "the quieter merchant was starved"
+    flood_checked = [cid for cid in checked if cid in {row["id"] for row in flood_rows}]
+    assert flood_checked == [row["id"] for row in flood_rows[:2]], "a merchant's own rows left oldest-due-first order"
+
+
+def test_share_batch_gives_a_merchant_alone_in_the_queue_the_whole_batch():
+    from app.services.checkout_reconciliation import _share_batch_across_merchants
+
+    rows = [{"id": str(index), "merchant_id": "only"} for index in range(10)]
+
+    assert [row["id"] for row in _share_batch_across_merchants(rows, 4)] == ["0", "1", "2", "3"]
+    assert _share_batch_across_merchants([], 4) == []

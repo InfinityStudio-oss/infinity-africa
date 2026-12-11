@@ -60,6 +60,7 @@ import json
 import logging
 import uuid
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 from typing import Any
@@ -444,22 +445,64 @@ def deliver_event(client: Client, event: dict) -> bool:
     return False
 
 
-def deliver_pending_webhooks(client: Client) -> dict[str, int]:
-    """One sweep of the queue. Returns a small summary for the scheduler
-    log — never raises, for the same reason deliver_event does not."""
-    now = datetime.now(timezone.utc)
-    due = _batch_fairly([event for event in _pending_events(client) if _is_due(event, now=now)])
+def _deliver_merchant_events(client: Client, events: list[dict]) -> tuple[int, int, int]:
+    """Send one merchant's share of the batch, in order. Stops at the
+    first delivery the merchant's side failed and leaves the rest due for
+    the next sweep.
 
+    A receiver that just failed (no answer, a 5xx, a refusal) is very
+    likely to fail its next event too, and every attempt at a dead
+    endpoint can cost the full timeout. On 2026-12-11 a merchant whose
+    endpoint had stopped answering held each sweep for minutes. Skipped
+    events are not attempted, so they do not spend any of their own
+    retries; they are simply tried on a later sweep.
+
+    An exception is different: that is our own code failing on one row,
+    says nothing about the receiver, and must not hold up the merchant's
+    other events, so the loop carries on past it.
+
+    Returns (delivered, failed, deferred)."""
     delivered = 0
     failed = 0
-    for event in due:
+    for index, event in enumerate(events):
         try:
-            if deliver_event(client, event):
-                delivered += 1
-            else:
-                failed += 1
+            ok = deliver_event(client, event)
         except Exception:
             failed += 1
             logger.exception("webhook delivery raised event=%s", event.get("id"))
+            continue
+        if ok:
+            delivered += 1
+            continue
+        return delivered, failed + 1, len(events) - index - 1
+    return delivered, failed, 0
 
-    return {"due": len(due), "delivered": delivered, "failed": failed}
+
+def deliver_pending_webhooks(client: Client) -> dict[str, int]:
+    """One sweep of the queue. Returns a small summary for the scheduler
+    log — never raises, for the same reason deliver_event does not.
+
+    Merchants are served side by side (Settings.webhook_delivery_concurrency),
+    each merchant's own events one at a time and in order, so a slow
+    receiver only ever delays itself."""
+    now = datetime.now(timezone.utc)
+    due = _batch_fairly([event for event in _pending_events(client) if _is_due(event, now=now)])
+
+    by_merchant: OrderedDict[str, list[dict]] = OrderedDict()
+    for event in due:
+        by_merchant.setdefault(str(event.get("merchant_id")), []).append(event)
+    groups = list(by_merchant.values())
+
+    workers = min(max(1, get_settings().webhook_delivery_concurrency), len(groups))
+    if workers <= 1:
+        results = [_deliver_merchant_events(client, events) for events in groups]
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="webhook-delivery") as pool:
+            results = list(pool.map(lambda events: _deliver_merchant_events(client, events), groups))
+
+    return {
+        "due": len(due),
+        "delivered": sum(result[0] for result in results),
+        "failed": sum(result[1] for result in results),
+        "deferred": sum(result[2] for result in results),
+    }

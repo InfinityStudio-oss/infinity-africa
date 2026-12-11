@@ -139,7 +139,7 @@ def _collection_create_ip_limit() -> int:
     return get_settings().collection_create_max_per_minute_per_ip
 
 
-def _enforce_caller_create_limit(caller: AuthenticatedCaller) -> None:
+def _enforce_caller_create_limit(caller: AuthenticatedCaller, merchant_id: uuid.UUID) -> None:
     """The second half of the creation limit — see the
     collection_create_max_per_minute_* settings for why one dimension is
     not enough.
@@ -163,6 +163,18 @@ def _enforce_caller_create_limit(caller: AuthenticatedCaller) -> None:
         limit=get_settings().collection_create_max_per_minute_per_key,
         window_seconds=60,
     )
+    # A merchant held below the general allowance (see
+    # Settings.collection_create_merchant_limits_raw). Its own bucket,
+    # shared by every key and dashboard user of that merchant, so a
+    # second key is not a way round it.
+    merchant_limit = get_settings().collection_create_merchant_limits.get(str(merchant_id))
+    if merchant_limit is not None:
+        enforce_rate_limit(
+            scope="collection_create_merchant",
+            key=str(merchant_id),
+            limit=merchant_limit,
+            window_seconds=60,
+        )
 
 
 def _wallet_push_idempotency_payload(payload: CollectionWalletPushCreateRequest) -> dict:
@@ -231,7 +243,7 @@ async def create_collection(
     merchant_id = _resolve_merchant_id(caller, payload.merchant_id)
     authorize_merchant_action(caller, merchant_id, *_DASHBOARD_ROLES)
     require_api_key_scope(caller, "collections:write")
-    _enforce_caller_create_limit(caller)
+    _enforce_caller_create_limit(caller, merchant_id)
     client = get_supabase_admin()
 
     async def _handler() -> tuple[int, dict]:
@@ -313,7 +325,7 @@ async def create_wallet_push_collection(
     merchant_id = _resolve_merchant_id(caller, payload.merchant_id)
     authorize_merchant_action(caller, merchant_id, *_DASHBOARD_ROLES)
     require_api_key_scope(caller, "collections:write")
-    _enforce_caller_create_limit(caller)
+    _enforce_caller_create_limit(caller, merchant_id)
     _reject_simulate_status_outside_sandbox(caller, payload.simulate_status)
     client = get_supabase_admin()
 
@@ -425,7 +437,7 @@ async def create_selcom_pesa_collection(
     merchant_id = _resolve_merchant_id(caller, payload.merchant_id)
     authorize_merchant_action(caller, merchant_id, *_DASHBOARD_ROLES)
     require_api_key_scope(caller, "collections:write")
-    _enforce_caller_create_limit(caller)
+    _enforce_caller_create_limit(caller, merchant_id)
     _reject_simulate_status_outside_sandbox(caller, payload.simulate_status)
     client = get_supabase_admin()
 
@@ -501,7 +513,7 @@ async def create_qr_collection(
     merchant_id = _resolve_merchant_id(caller, payload.merchant_id)
     authorize_merchant_action(caller, merchant_id, *_DASHBOARD_ROLES)
     require_api_key_scope(caller, "collections:write")
-    _enforce_caller_create_limit(caller)
+    _enforce_caller_create_limit(caller, merchant_id)
     _reject_simulate_status_outside_sandbox(caller, payload.simulate_status)
     client = get_supabase_admin()
 

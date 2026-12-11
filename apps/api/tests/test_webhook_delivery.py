@@ -85,7 +85,7 @@ def test_a_pending_event_is_posted_to_the_merchants_url(fake_client):
     with patch(_DELIVERY, return_value=_Response(200)) as post:
         summary = deliver_pending_webhooks(fake_client)
 
-    assert summary == {"due": 1, "delivered": 1, "failed": 0}
+    assert summary == {"due": 1, "delivered": 1, "failed": 0, "deferred": 0}
     assert post.call_args.args[0] == "https://merchant.example.com/hooks"
 
 
@@ -619,7 +619,7 @@ def test_the_sweep_does_not_block_the_event_loop():
 
     def _slow_sweep(_client):
         time.sleep(0.4)  # stands in for real network latency
-        return {"due": 1, "delivered": 1, "failed": 0}
+        return {"due": 1, "delivered": 1, "failed": 0, "deferred": 0}
 
     async def _check():
         ticks = 0
@@ -770,3 +770,57 @@ def test_a_merchants_own_events_are_still_delivered_oldest_first(fake_client):
     assert len(sent) == 3
     delivery_ids = [call.kwargs["headers"]["X-Infinity-Delivery"] for call in post.call_args_list]
     assert delivery_ids == [first["id"], second["id"], third["id"]]
+
+
+# --- One receiver cannot hold up the queue (2026-12-11) ---------------------
+
+
+def test_a_failing_receiver_defers_its_remaining_events_without_spending_their_retries(fake_client):
+    merchant = _merchant(fake_client)
+    first = _event(fake_client, merchant)
+    second = _event(fake_client, merchant)
+    third = _event(fake_client, merchant)
+
+    with patch(_DELIVERY, return_value=_Response(500)) as send:
+        summary = deliver_pending_webhooks(fake_client)
+
+    assert send.call_count == 1, "a receiver that just failed was sent more events in the same sweep"
+    assert summary == {"due": 3, "delivered": 0, "failed": 1, "deferred": 2}
+    assert _row(fake_client, first["id"])["attempts"] == 1
+    for event in (second, third):
+        row = _row(fake_client, event["id"])
+        assert row["attempts"] == 0, "a deferred event lost one of its retries without being sent"
+        assert row["status"] == "pending"
+
+
+def test_one_merchants_failing_endpoint_does_not_stop_another_merchants_deliveries(fake_client):
+    broken = _merchant(fake_client, url="https://broken.example.com/hooks")
+    healthy = _merchant(fake_client, url="https://healthy.example.com/hooks")
+    for _ in range(2):
+        _event(fake_client, broken)
+        _event(fake_client, healthy)
+
+    def _by_receiver(url, *_args, **_kwargs):
+        return _Response(500 if "broken" in url else 200)
+
+    with patch(_DELIVERY, side_effect=_by_receiver):
+        summary = deliver_pending_webhooks(fake_client)
+
+    assert summary == {"due": 4, "delivered": 2, "failed": 1, "deferred": 1}
+
+
+def test_concurrency_of_one_keeps_the_sweep_sequential(fake_client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "webhook_delivery_concurrency", 1)
+    first = _merchant(fake_client, url="https://one.example.com/hooks")
+    second = _merchant(fake_client, url="https://two.example.com/hooks")
+    _event(fake_client, first)
+    _event(fake_client, second)
+
+    with patch(_DELIVERY, return_value=_Response(200)) as send:
+        summary = deliver_pending_webhooks(fake_client)
+
+    assert summary["delivered"] == 2
+    assert [call.args[0] for call in send.call_args_list] == [
+        "https://one.example.com/hooks",
+        "https://two.example.com/hooks",
+    ]

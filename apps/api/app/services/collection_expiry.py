@@ -104,13 +104,19 @@ def _parse_ts(value: object) -> datetime | None:
 def _expiry_candidates(client: Client, *, cutoff: datetime, limit: int) -> list[dict]:
     """Pushes old enough to have been abandoned. Oldest first, so a long
     backlog drains in a stable order across sweeps instead of the same
-    rows being retried while newer ones are never reached."""
+    rows being retried while newer ones are never reached.
+
+    Limited in the query, not after it. Slicing afterwards read every
+    overdue row on every sweep only to keep `limit` of them: on 2026-12-11
+    that was 1,000+ rows per tick while the backlog was at its worst,
+    which is exactly when the sweep can least afford it."""
     rows = (
         client.table("collections")
         .select("id, merchant_id, status, created_at, checkout_order_id, provider, provider_reference")
         .eq("status", "processing")
         .lt("created_at", _iso(cutoff))
         .order("created_at", desc=False)
+        .limit(limit)
         .execute()
         .data
         or []
