@@ -14,6 +14,7 @@ import * as Sentry from "@sentry/nextjs";
 
 import { scrubEvent } from "@/lib/monitoring/scrub";
 import { PRIVACY_DATA_COLLECTION } from "@/lib/monitoring/sentry-privacy";
+import { BROWSER_NETWORK_NOISE_PATTERNS } from "@/lib/monitoring/network-noise";
 import { STALE_SERVER_ACTION_PATTERNS } from "@/lib/monitoring/stale-deploy";
 
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
@@ -36,11 +37,13 @@ if (dsn) {
       // inside it — on a checkout page that text is a phone number.
       Sentry.breadcrumbsIntegration({ dom: false }),
     ],
-    // Not a bug and not actionable - a tab open across a deploy.
-    // See src/lib/monitoring/stale-deploy.ts for why dropping these
-    // is safe, and for the test that tells staleness apart from a
-    // genuine bundling fault.
-    ignoreErrors: STALE_SERVER_ACTION_PATTERNS,
+    // Not bugs and not actionable:
+    // - a tab open across a deploy (src/lib/monitoring/stale-deploy.ts
+    //   explains why dropping these is safe, and how to tell staleness
+    //   apart from a genuine bundling fault);
+    // - the browser's own "NetworkError: A network error occurred.",
+    //   which this app's code cannot raise (src/lib/monitoring/network-noise.ts).
+    ignoreErrors: [...STALE_SERVER_ACTION_PATTERNS, ...BROWSER_NETWORK_NOISE_PATTERNS],
     beforeSend: (event) => scrubEvent(event as unknown as Record<string, unknown>) as never,
     beforeBreadcrumb: (crumb) => {
       // A console breadcrumb carries anything anyone ever logged, and a
