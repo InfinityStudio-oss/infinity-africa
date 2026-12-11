@@ -219,6 +219,7 @@ export async function submitMerchantSignup(input: MerchantSignupInput): Promise<
   // Whoever invited this business, from /create-account?ref=CODE. Optional,
   // and the backend never fails a signup over a bad one.
   if (input.referral_code) fd.set("referral_code", input.referral_code);
+  if (input.turnstile_token) fd.set("turnstile_token", input.turnstile_token);
   for (const service of input.services_needed ?? []) fd.append("services_needed", service);
 
   let res: Response;

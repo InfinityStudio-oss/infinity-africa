@@ -219,6 +219,32 @@ describe("signupWithBusinessAction", () => {
     expect(state?.errors?.nidaNumber?.[0]).toMatch(/valid NIDA/i);
   });
 
+  it("passes the Turnstile token from the form to the API", async () => {
+    submitMerchantSignup.mockResolvedValue({
+      merchant_id: "m1",
+      merchant_code: "MER-1",
+      account_status: "PENDING_VERIFICATION",
+      email_confirmation_required: true,
+    });
+    const { signupWithBusinessAction } = await importActions();
+
+    await signupWithBusinessAction(null, form({ ...VALID_SIGNUP, "cf-turnstile-response": "token-123" }));
+
+    expect(submitMerchantSignup.mock.calls[0][0]).toEqual(expect.objectContaining({ turnstile_token: "token-123" }));
+  });
+
+  it("asks the person to redo the security check when the API refuses it, keeping their answers", async () => {
+    submitMerchantSignup.mockRejectedValue(
+      new OnboardingApiError("Please complete the security check and try again.", "captcha_failed"),
+    );
+    const { signupWithBusinessAction } = await importActions();
+
+    const state = await signupWithBusinessAction(null, form(VALID_SIGNUP));
+
+    expect(state?.formError).toMatch(/security check/i);
+    expect(state?.values?.businessName).toBe("Amani Traders");
+  });
+
   it("maps a duplicate-email conflict onto the email field", async () => {
     submitMerchantSignup.mockRejectedValue(new OnboardingApiError("An account with this email already exists.", "conflict"));
     const { signupWithBusinessAction } = await importActions();

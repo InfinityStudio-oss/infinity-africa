@@ -199,6 +199,9 @@ export async function signupWithBusinessAction(_prevState: FormState, formData: 
       // and the backend records an unusable code and carries on rather than
       // failing the signup over it.
       referral_code: get("referralCode") || undefined,
+      // Added by the Turnstile widget inside the form (see
+      // components/auth/turnstile-widget.tsx); verified by the API.
+      turnstile_token: get("cf-turnstile-response") || undefined,
     });
   } catch (err) {
     if (err instanceof OnboardingApiError) {
@@ -207,6 +210,13 @@ export async function signupWithBusinessAction(_prevState: FormState, formData: 
       }
       if (err.code === "conflict") {
         return { errors: { email: ["An account with this email already exists."] }, values };
+      }
+      if (err.code === "captcha_failed") {
+        return {
+          errors: {},
+          formError: "Please complete the security check above the Create Account button and try again.",
+          values,
+        };
       }
       return { errors: {}, formError: err.message, values };
     }
