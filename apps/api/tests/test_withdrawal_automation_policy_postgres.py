@@ -54,6 +54,7 @@ pytestmark = pytest.mark.skipif(
 MIGRATIONS = pathlib.Path(__file__).resolve().parents[3] / "supabase" / "migrations"
 POLICY_MIGRATION = MIGRATIONS / "20261031010000_withdrawal_automation_policy.sql"
 LOCK_MIGRATION = MIGRATIONS / "20261031040000_withdrawal_policy_authorization_lock.sql"
+IP_CAST_MIGRATION = MIGRATIONS / "20261129060000_withdrawal_policy_audit_ip_cast.sql"
 
 # Enough of the real schema for these functions to run. Deliberately not
 # the whole thing: this is a test of locking, and reproducing every table
@@ -90,16 +91,27 @@ create table public.withdrawal_automation_policy (
   )
 );
 
+-- Column types copied from 20260814090015_audit_logs.sql, not invented.
+-- This stand-in used to declare `ip_address text`, and that single
+-- difference hid a bug that broke every policy save in production for
+-- four weeks: the function passes `p_ip text`, PostgreSQL will not
+-- implicitly coerce text to inet, and text -> text needed no cast, so
+-- every test here passed against a column production does not have.
+-- A stand-in may be smaller than the real table; where it does keep a
+-- column, the type has to be the real one.
+--
+-- actor_id keeps no foreign key: auth.users does not exist here, and
+-- that reference cannot change whether a statement type-checks.
 create table public.audit_logs (
   id uuid primary key default gen_random_uuid(),
   actor_id uuid,
-  actor_type text not null,
+  actor_type text not null default 'user' check (actor_type in ('user', 'system', 'api_key')),
   action text not null,
-  resource_type text,
+  resource_type text not null,
   resource_id uuid,
-  ip_address text,
+  metadata jsonb not null default '{}'::jsonb,
+  ip_address inet,
   user_agent text,
-  metadata jsonb,
   created_at timestamptz not null default now()
 );
 
@@ -162,6 +174,10 @@ def db():
         # the policy migration created.
         cur.execute(_statements(POLICY_MIGRATION))
         cur.execute(_statements(LOCK_MIGRATION))
+        # Replaces the function body again, with the inet cast on the
+        # audit row's ip_address. Without it nothing in this file runs:
+        # the insert fails to type-check whatever the address is.
+        cur.execute(_statements(IP_CAST_MIGRATION))
     yield conn
     conn.close()
 
@@ -432,6 +448,35 @@ def test_the_policy_change_and_its_audit_row_commit_together(db):
     assert metadata["new"]["version"] == 2
     assert metadata["previous"]["enabled"] is True
     assert metadata["new"]["enabled"] is False
+
+
+@pytest.mark.parametrize("ip", ["79.127.178.81", "2001:db8::1", None])
+def test_the_audit_row_records_the_caller_address(db, ip):
+    """The regression: a text parameter going into an inet column.
+
+    Production broke on this for four weeks and the portal could only say
+    "could not be saved". PostgreSQL rejects it when the statement is
+    planned rather than when the value is read, so it failed for every
+    address and for no address alike - None is a case here, not padding.
+    """
+    actor = str(uuid.uuid4())
+    with db.cursor() as cur:
+        cur.execute(
+            "select public.update_withdrawal_automation_policy("
+            "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (True, "500000", "1000000", 1, actor, "corr-ip", True, True, "500000", "1000000", ip, "agent/1.0"),
+        )
+        assert cur.fetchone()[0]["outcome"] == "ok"
+
+        cur.execute(
+            "select ip_address, user_agent from public.audit_logs "
+            "where action = 'withdrawal_automation_policy.updated'"
+        )
+        row = cur.fetchone()
+
+    # psycopg2 renders inet as a string; None stays None.
+    assert row[0] == ip
+    assert row[1] == "agent/1.0"
 
 
 def test_a_failing_audit_insert_takes_the_policy_change_with_it(db):
