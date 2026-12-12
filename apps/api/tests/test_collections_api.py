@@ -534,7 +534,7 @@ def test_an_established_merchant_is_not_held_to_the_new_merchant_cap(fake_client
 
 def test_the_ramp_is_counted_from_the_merchants_first_live_key_not_its_newest(fake_client, monkeypatch):
     """Opening a fresh key must not put an established merchant back on the ramp."""
-    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    merchant_id, _first_key = _merchant_and_key(fake_client, monkeypatch)
     _backdate_keys(fake_client, merchant_id, days=30)
     newer_key, _ = make_api_key(fake_client, merchant_id)
     _set_new_merchant_cap(monkeypatch, 1)
