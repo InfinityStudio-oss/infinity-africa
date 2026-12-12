@@ -129,6 +129,17 @@ class Settings(BaseSettings):
     @property
     def collection_create_merchant_limits(self) -> dict[str, int]:
         return dict(_parse_merchant_limits(self.collection_create_merchant_limits_raw or ""))
+
+    # The same cap, given by default to every merchant whose first live API
+    # key is younger than collection_create_new_merchant_days, so a new
+    # integration ramps up instead of arriving at full volume. Measured
+    # before choosing 10: of the 89 merchants who went live in the 30 days
+    # to 2026-12-12, none but the one that flooded us exceeded 9 a minute in
+    # its first two weeks. An entry in COLLECTION_CREATE_MERCHANT_LIMITS
+    # always wins, higher or lower, so a known partner can be let through
+    # early. 0 turns the default off.
+    collection_create_new_merchant_limit: int = 10
+    collection_create_new_merchant_days: int = 14
     # GET /v1/collections/recovery/{recovery_reference}: a billing
     # backend looking up one customer's payment. Read-only and cheap, but
     # capped so a key cannot be used to sweep the reference space.

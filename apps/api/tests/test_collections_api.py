@@ -496,3 +496,98 @@ def test_a_request_refused_by_the_merchant_cap_does_not_spend_a_key_slot(fake_cl
 
     key_hits = [len(hits) for bucket, hits in _limiter._hits.items() if bucket.startswith("collection_create_caller:")]
     assert key_hits == [1]
+
+
+# --- the default cap for a merchant that has only just gone live ----------
+
+
+def _set_new_merchant_cap(monkeypatch, limit: int, days: int = 14):
+    monkeypatch.setattr(get_settings(), "collection_create_new_merchant_limit", limit)
+    monkeypatch.setattr(get_settings(), "collection_create_new_merchant_days", days)
+
+
+def _backdate_keys(fake_client, merchant_id, days: int):
+    from datetime import datetime, timedelta, timezone
+
+    when = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    fake_client.table("api_keys").update({"created_at": when}).eq("merchant_id", str(merchant_id)).execute()
+
+
+def test_a_merchant_that_just_went_live_gets_the_new_merchant_cap(fake_client, monkeypatch):
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    _set_new_merchant_cap(monkeypatch, 2)
+
+    assert _push(raw_key, merchant_id, "255747730401").status_code == 202
+    assert _push(raw_key, merchant_id, "255747730402").status_code == 202
+    third = _push(raw_key, merchant_id, "255747730403")
+    assert third.status_code == 429, "a brand-new live merchant was not ramped"
+
+
+def test_an_established_merchant_is_not_held_to_the_new_merchant_cap(fake_client, monkeypatch):
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    _backdate_keys(fake_client, merchant_id, days=30)
+    _set_new_merchant_cap(monkeypatch, 1)
+
+    for index in range(3):
+        assert _push(raw_key, merchant_id, f"25574773041{index}").status_code == 202
+
+
+def test_the_ramp_is_counted_from_the_merchants_first_live_key_not_its_newest(fake_client, monkeypatch):
+    """Opening a fresh key must not put an established merchant back on the ramp."""
+    merchant_id, _first_key = _merchant_and_key(fake_client, monkeypatch)
+    _backdate_keys(fake_client, merchant_id, days=30)
+    newer_key, _ = make_api_key(fake_client, merchant_id)
+    _set_new_merchant_cap(monkeypatch, 1)
+
+    for index in range(3):
+        assert _push(newer_key, merchant_id, f"25574773042{index}").status_code == 202
+
+
+def test_an_explicit_merchant_limit_overrides_the_new_merchant_cap(fake_client, monkeypatch):
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    _set_new_merchant_cap(monkeypatch, 1)
+    monkeypatch.setattr(get_settings(), "collection_create_merchant_limits_raw", f"{merchant_id}:3")
+
+    for index in range(3):
+        assert _push(raw_key, merchant_id, f"25574773043{index}").status_code == 202
+    assert _push(raw_key, merchant_id, "255747730439").status_code == 429
+
+
+def test_a_new_merchant_cap_of_zero_turns_the_default_off(fake_client, monkeypatch):
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    _set_new_merchant_cap(monkeypatch, 0)
+
+    for index in range(3):
+        assert _push(raw_key, merchant_id, f"25574773044{index}").status_code == 202
+
+
+def test_a_failed_first_key_lookup_lets_the_payment_through(fake_client, monkeypatch):
+    from app.services import merchant_create_limit
+
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    _set_new_merchant_cap(monkeypatch, 1)
+
+    def broken(_merchant_id):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(merchant_create_limit, "_first_live_key_at", broken)
+    for index in range(2):
+        assert _push(raw_key, merchant_id, f"25574773045{index}").status_code == 202
+
+
+def test_the_first_key_lookup_is_cached_not_repeated_per_request(fake_client, monkeypatch):
+    from app.services import merchant_create_limit
+
+    merchant_id, raw_key = _merchant_and_key(fake_client, monkeypatch)
+    _set_new_merchant_cap(monkeypatch, 50)
+    calls = []
+    real_admin = merchant_create_limit.get_supabase_admin
+
+    def counting_admin():
+        calls.append(1)
+        return real_admin()
+
+    monkeypatch.setattr(merchant_create_limit, "get_supabase_admin", counting_admin)
+    for index in range(3):
+        assert _push(raw_key, merchant_id, f"25574773046{index}").status_code == 202
+    assert len(calls) == 1
