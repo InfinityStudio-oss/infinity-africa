@@ -261,3 +261,76 @@ def test_raw_response_is_stored_unmodified():
     response = {"status": "SUCCESS", "transId": "INF-1", "some_other_field": "value"}
     result = parse_transaction_result(response, trans_id="INF-1")
     assert result.raw_response == response
+
+
+# --- the transaction's own state (data.status) decides when the query
+# itself succeeded. Captured live 2026-12-11 on DIS-20261211-5D403D15: the
+# query answered SUCCESS/000 while the transfer had been REVERSED, and the
+# outer field alone marked a payout successful that never reached M-Pesa. --
+
+REAL_PRODUCTION_REVERSED_RESPONSE = {
+    "success": True,
+    "error_code": "000",
+    "resultcode": "000",
+    "result": "SUCCESS",
+    "message": "Transaction status retrieved.",
+    "data": {
+        "transId": "DIS-20261211-5D403D15",
+        "selcomReceipt": "SB121114Y619",
+        "status": "REVERSED",
+        "amount": "88950.00",
+        "principalAmount": "88000.00",
+        "totalCharges": "950.00",
+        "currency": "TZS",
+        "senderName": "INFINITY DISBURSEMENT",
+        "receiptMessage": "-",
+    },
+}
+
+
+def test_real_reversed_response_is_a_failure_not_a_success():
+    result = parse_transaction_result(REAL_PRODUCTION_REVERSED_RESPONSE, trans_id="DIS-20261211-5D403D15")
+    assert result.status == "failed"
+    assert result.failure_reason == "Selcom reports this transaction as REVERSED"
+    assert result.receipt == "SB121114Y619"
+    assert result.transaction_id == "DIS-20261211-5D403D15"
+
+
+def _query_answer(state: str) -> dict:
+    return {"result": "SUCCESS", "resultcode": "000", "message": "Transaction status retrieved.", "data": {"status": state}}
+
+
+def test_pending_transaction_behind_a_successful_query_is_still_processing():
+    assert parse_transaction_result(_query_answer("PENDING"), trans_id="INF-1").status == "processing"
+
+
+def test_failed_states_behind_a_successful_query_are_failures():
+    for state in ("FAILED", "REJECTED", "CANCELLED", "DECLINED", "EXPIRED"):
+        result = parse_transaction_result(_query_answer(state), trans_id="INF-1")
+        assert result.status == "failed", state
+        assert result.failure_reason == f"Selcom reports this transaction as {state}"
+
+
+def test_unknown_state_behind_a_successful_query_is_ambiguous_never_successful():
+    result = parse_transaction_result(_query_answer("ON_HOLD"), trans_id="INF-1")
+    assert result.status == "ambiguous"
+    assert "ON_HOLD" in result.failure_reason
+
+
+def test_state_is_case_insensitive():
+    assert parse_transaction_result(_query_answer("completed"), trans_id="INF-1").status == "successful"
+
+
+def test_outer_success_without_a_state_is_still_successful():
+    # Older shape with no data.status: unchanged.
+    assert parse_transaction_result({"result": "SUCCESS", "data": {"transId": "X"}}, trans_id="INF-1").status == "successful"
+
+
+def test_outer_processing_is_not_overridden_by_data_status():
+    # The sandbox processing answer carries data.status ACCEPTED; outer
+    # INPROGRESS already says processing and stays the decider.
+    assert parse_transaction_result(REAL_PROCESSING_RESPONSE, trans_id="INF-1").status == "processing"
+    assert (
+        parse_transaction_result({"result": "INPROGRESS", "data": {"status": "COMPLETED"}}, trans_id="INF-1").status
+        == "processing"
+    )
