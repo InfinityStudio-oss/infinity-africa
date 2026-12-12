@@ -53,7 +53,7 @@ export function PlatformHealthView({ health }: { health: AdminPlatformHealth }) 
       : "";
   const reconDetail =
     health.reconciliation.unresolved_payments !== undefined
-      ? ` ${health.reconciliation.unresolved_payments} unresolved. Reconciliation sweep ${health.reconciliation.reconciliation_scheduled ? "is" : "is NOT"} scheduled on this deployment.`
+      ? ` ${health.reconciliation.unresolved_payments} unresolved. Reconciliation sweep ${health.reconciliation.reconciliation_scheduled ? "is" : "is NOT"} running.`
       : "";
 
   return (

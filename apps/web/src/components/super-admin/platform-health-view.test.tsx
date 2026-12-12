@@ -43,7 +43,7 @@ describe("PlatformHealthView", () => {
     expect(screen.getByText("Stale")).toBeInTheDocument();
     expect(screen.getByText("Not configured")).toBeInTheDocument();
     expect(screen.getByText(/No payments in the window, so nothing can be inferred/)).toBeInTheDocument();
-    expect(screen.getByText(/Reconciliation sweep is NOT scheduled/)).toBeInTheDocument();
+    expect(screen.getByText(/Reconciliation sweep is NOT running/)).toBeInTheDocument();
   });
 
   it("labels network status as inferred, shows the sample, and never says down", () => {
