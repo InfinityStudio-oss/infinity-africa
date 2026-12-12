@@ -73,18 +73,60 @@ _RESULTCODE_TO_STATUS: dict[str, SelcomBusinessStatus] = {
 }
 
 
+# The transaction's own state, `data.status`, as opposed to the outer
+# `result`, which on a status query only says the QUERY worked. Confirmed
+# live 2026-12-11 on DIS-20261211-5D403D15: Selcom answered
+# result "SUCCESS" / resultcode "000" with data.status "REVERSED" - M-Pesa
+# had refused the transfer and Selcom had returned the money to our float -
+# and reading only the outer field marked it a successful payout, so the
+# merchant was debited TZS 88,000 that never left. Anything here that is
+# not listed is ambiguous, never successful: an unknown word for money we
+# may not have sent goes to a person, not to the merchant's ledger.
+_TRANSACTION_STATE_TO_STATUS: dict[str, SelcomBusinessStatus] = {
+    "completed": "successful",
+    "success": "successful",
+    "successful": "successful",
+    "pending": "processing",
+    "processing": "processing",
+    "accepted": "processing",
+    "inprogress": "processing",
+    "in_progress": "processing",
+    "initiated": "processing",
+    "queued": "processing",
+    "submitted": "processing",
+    "reversed": "failed",
+    "failed": "failed",
+    "fail": "failed",
+    "rejected": "failed",
+    "cancelled": "failed",
+    "canceled": "failed",
+    "declined": "failed",
+    "expired": "failed",
+}
+
+
+def _transaction_state(response: dict) -> str:
+    return str(_response_data(response).get("status") or "").strip().lower()
+
+
 def _extract_status(response: dict) -> SelcomBusinessStatus:
     raw_text = str(
         response.get("result") or response.get("status") or response.get("transactionStatus") or ""
     ).strip().lower()
     if raw_text in _TEXT_TO_STATUS:
-        return _TEXT_TO_STATUS[raw_text]
+        outer = _TEXT_TO_STATUS[raw_text]
+    else:
+        resultcode = str(response.get("resultcode") or "").strip()
+        outer = _RESULTCODE_TO_STATUS.get(resultcode, "failed")
 
-    resultcode = str(response.get("resultcode") or "").strip()
-    if resultcode in _RESULTCODE_TO_STATUS:
-        return _RESULTCODE_TO_STATUS[resultcode]
-
-    return "failed"
+    # An outer success is only "Selcom answered". When the answer carries
+    # the transaction's own state, that state decides. Outer processing /
+    # failed / ambiguous are kept as they were: they already describe the
+    # transaction, and only the success path ever paid out on a misread.
+    state = _transaction_state(response)
+    if outer == "successful" and state:
+        return _TRANSACTION_STATE_TO_STATUS.get(state, "ambiguous")
+    return outer
 
 
 def _response_data(response: dict) -> dict:
@@ -121,11 +163,19 @@ def _extract_receipt(response: dict) -> str | None:
 
 def parse_transaction_result(response: dict, *, trans_id: str) -> SelcomBusinessResult:
     status = _extract_status(response)
+    state = _transaction_state(response)
     failure_reason = None
     if status == "failed":
-        failure_reason = str(
-            response.get("message") or response.get("reason") or "Selcom reported this transaction failed"
-        )
+        if state and state in _TRANSACTION_STATE_TO_STATUS:
+            # The outer message ("Transaction status retrieved.") describes
+            # the query, not the transaction, so it is no reason to show.
+            failure_reason = f"Selcom reports this transaction as {state.upper()}"
+        else:
+            failure_reason = str(
+                response.get("message") or response.get("reason") or "Selcom reported this transaction failed"
+            )
+    elif status == "ambiguous" and state:
+        failure_reason = f"Selcom returned an unrecognised transaction state {state.upper()!r}; check it with Selcom"
     return SelcomBusinessResult(
         transaction_id=_extract_transaction_id(response, fallback=trans_id),
         status=status,
