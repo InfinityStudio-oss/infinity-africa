@@ -946,8 +946,11 @@ export interface AdminSmsPreview {
   characters: number;
   segments_per_message: number;
   /** Our own figure from the rendered text, not a provider-confirmed
-   * quote — labelled as an estimate wherever it is shown. */
+   * quote — labelled as an estimate wherever it is shown. Upesi SMS has
+   * no quote or dry-run endpoint, so nothing can confirm it. */
   estimated_credits: number;
+  /** Estimated credits × the estimate-only tariff. Never a price. */
+  estimated_cost_tzs?: string;
   estimate_only: boolean;
 }
 
@@ -957,28 +960,23 @@ export interface AdminSmsSettings {
    * alerts are absent because they were retired, not switched off. */
   welcome_enabled?: boolean;
   withdrawal_enabled?: boolean;
-  /** Tariff for cost estimates. Configuration, never financial logic. */
+  provider?: string;
+  /** Estimate-only tariff. Configuration, never financial logic, never
+   * confirmed by the provider. */
   credit_cost_tzs?: string;
+  credit_cost_is_estimate?: boolean;
   sender_id: string | null;
   api_key_configured: boolean;
-  callback_secret_configured: boolean;
+  /** Always false with Upesi: no documented delivery callback and no
+   * status polling, so acceptance is never confirmed as delivery. */
+  delivery_status_available?: boolean;
   dispatch_interval_seconds: number;
   rate_limit_per_minute: number;
   batch_size: number;
   announcement_batch_size: number;
   max_attempts: number;
+  max_parts?: number;
   provider_credits: number | null;
-}
-
-/** A provider-confirmed quote, as opposed to AdminSmsPreview's own
- * arithmetic. Costs nothing and sends nothing. */
-export interface AdminSmsDryRun {
-  confirmed_by_provider: boolean;
-  recipient_count: number;
-  segments_per_message: number | null;
-  credits_per_message: number | null;
-  credits_total: number | null;
-  enough_credits: boolean | null;
 }
 
 /** One operational setting as the running API resolved it. */

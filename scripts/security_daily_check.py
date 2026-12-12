@@ -25,8 +25,8 @@ Checks:
   5  security test suite      the ~440 auth/webhook/key/limit tests
 
 Check 2 exists because of what the inspection actually found: four
-credentials (OASIS_SMS_API_KEY, OASIS_SMS_WEBHOOK_SECRET, POSTHOG_API_KEY,
-SENTRY_DSN) had been added to settings.py since the frontend scanner was
+credentials (the then SMS provider's API key and webhook secret,
+POSTHOG_API_KEY, SENTRY_DSN) had been added to settings.py since the frontend scanner was
 written, and its hardcoded list had not kept up. A hand-maintained list of
 secrets silently stops covering the newest ones, which are exactly the
 ones most likely to be mishandled. This check compares the two and fails

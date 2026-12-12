@@ -126,7 +126,7 @@ def _workers(db: ReadOnlyClient, settings: Settings, now: datetime) -> list[dict
         (
             "sms_dispatch",
             "SMS dispatch",
-            settings.oasis_sms_dispatch_interval_seconds if settings.oasis_sms_enabled else 0,
+            settings.upesi_sms_dispatch_interval_seconds if settings.upesi_sms_enabled else 0,
         ),
     ]
     try:

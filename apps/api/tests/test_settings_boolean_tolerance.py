@@ -1,6 +1,6 @@
 """A mistyped feature flag must not take the platform down.
 
-From production, 2026-10-16: OASIS_SMS_ENABLED was set to the word
+From production, 2026-10-16: UPESI_SMS_ENABLED was set to the word
 "enabled". Pydantic could not read that as a boolean, Settings() raised,
 and because app/main.py builds settings at module import the API failed
 to boot at all. Every merchant lost payments for roughly twenty minutes -
@@ -33,11 +33,11 @@ def _clear():
 
 
 def test_the_exact_value_that_took_production_down(monkeypatch):
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "enabled")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "enabled")
 
     settings = Settings()
 
-    assert settings.oasis_sms_enabled is True, "and it should mean what the operator meant"
+    assert settings.upesi_sms_enabled is True, "and it should mean what the operator meant"
 
 
 @pytest.mark.parametrize(
@@ -63,26 +63,26 @@ def test_the_exact_value_that_took_production_down(monkeypatch):
     ],
 )
 def test_the_spellings_a_person_actually_types(monkeypatch, value, expected):
-    monkeypatch.setenv("OASIS_SMS_ENABLED", value)
+    monkeypatch.setenv("UPESI_SMS_ENABLED", value)
 
-    assert Settings().oasis_sms_enabled is expected
+    assert Settings().upesi_sms_enabled is expected
 
 
 def test_genuine_nonsense_falls_back_to_the_default_rather_than_crashing(monkeypatch):
     """The default is the state the platform runs in when the variable is
     not set at all - the configuration every fresh deploy starts from, so
     it is always known-good. Strictly better than refusing to boot."""
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "qwerty")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "qwerty")
 
     settings = Settings()
 
-    assert settings.oasis_sms_enabled is False
+    assert settings.upesi_sms_enabled is False
 
 
 def test_a_mistyped_flag_is_logged_loudly(monkeypatch, caplog):
     """Falling back quietly would trade an outage for a flag that does
     not do what somebody intended and never says so."""
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "qwerty")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "qwerty")
     logger = logging.getLogger("infinity.config")
     # infinity.* loggers set propagate=False, so caplog has to attach to
     # this logger directly or the assertion below passes vacuously.
@@ -94,7 +94,7 @@ def test_a_mistyped_flag_is_logged_loudly(monkeypatch, caplog):
         logger.removeHandler(caplog.handler)
 
     assert "settings_bool_unparsable" in caplog.text
-    assert "oasis_sms_enabled" in caplog.text
+    assert "upesi_sms_enabled" in caplog.text
 
 
 def test_a_flag_that_defaults_on_falls_back_on(monkeypatch):
@@ -143,12 +143,12 @@ def test_a_wildcard_cors_origin_in_production_still_refuses_to_boot(monkeypatch)
 def test_non_boolean_fields_are_untouched(monkeypatch):
     """The validator runs over every field. It must pass anything that is
     not a boolean straight through, unchanged."""
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "enabled")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "enabled")
     monkeypatch.setenv("SLOW_QUERY_WARNING_MS", "250")
 
     settings = Settings()
 
-    assert settings.oasis_sms_sender_id == "enabled", "a string is a string"
+    assert settings.upesi_sms_sender_id == "enabled", "a string is a string"
     assert settings.slow_query_warning_ms == 250
 
 

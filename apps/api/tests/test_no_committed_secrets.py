@@ -59,6 +59,9 @@ SECRET_PATTERNS: list[tuple[str, str]] = [
     # marker is cheaper and more reliable to match than its embedded key,
     # though the PEM pattern above would usually also fire on it.
     ("Google service account key file", r'"type"\s*:\s*"service_account"'),
+    # Upesi SMS bearer key (https://upesisms.com/docs: keys begin
+    # usms_live_). A committed one sends chargeable SMS from our sender ID.
+    ("Upesi SMS API key", r"\busms_live_[A-Za-z0-9]{16,}"),
 ]
 
 # Anything containing one of these near the match is an illustration, not a

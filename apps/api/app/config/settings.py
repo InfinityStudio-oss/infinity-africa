@@ -611,34 +611,36 @@ class Settings(BaseSettings):
     # strictly sequential sweep.
     webhook_delivery_concurrency: int = 4
 
-    # --- Merchant SMS (OasisTech BulkSMS) ---------------------------------
+    # --- Merchant SMS (Upesi SMS, https://upesisms.com/docs) --------------
     #
     # Server-only, all of it. None of these may ever appear in apps/web or
     # apps/mobile: a sender ID is harmless, but an API key in a browser
     # bundle is an account anyone can spend.
+    #
+    # There is deliberately no base-URL setting. The host is fixed in
+    # app/services/sms_provider.py so that a mistyped or tampered variable
+    # cannot send the bearer key somewhere else.
     #
     # The master switch. False (the default) means the dispatch worker
     # never starts and nothing is ever offered to the provider - rows are
     # still enqueued, so turning it on later sends what accumulated, and
     # turning it OFF is the rollback: dispatch stops, history is kept, no
     # financial record changes.
-    oasis_sms_enabled: bool = False
-    oasis_sms_api_key: str = ""
-    # Must be an approved sender ID on the provider account, 3-20 chars.
-    # An unapproved one is a 403 on every send, not a silent failure.
-    oasis_sms_sender_id: str = ""
-    # Only needed if provider callbacks are registered. Blank means the
-    # callback endpoint rejects everything, which is the safe default for
-    # an endpoint whose whole job is to accept unauthenticated POSTs.
-    oasis_sms_webhook_secret: str = ""
-
-    oasis_sms_base_url: str = "https://bulksms.oasistech.co.tz"
+    upesi_sms_enabled: bool = False
+    # Bearer key from the Upesi dashboard (API & developers -> API keys).
+    # Never logged, never returned by any endpoint; the Super Admin
+    # settings view reports only whether one is configured.
+    upesi_sms_api_key: str = ""
+    # Must be a sender ID already approved on the Upesi account (Upesi
+    # documents 3-11 characters). An unapproved one is a 422
+    # sender_not_approved on every send, not a silent failure.
+    upesi_sms_sender_id: str = ""
 
     # 0 (the default) disables the dispatch loop, exactly like
     # webhook_delivery_interval_seconds above - so local dev and tests
     # never reach a real provider in the background. 30 is the intended
     # production value.
-    oasis_sms_dispatch_interval_seconds: int = 0
+    upesi_sms_dispatch_interval_seconds: int = 0
 
     # How often the daily-summary sweep wakes. Not how often a merchant
     # is emailed — that is once per Dar es Salaam day, enforced by a
@@ -668,32 +670,36 @@ class Settings(BaseSettings):
     # lease are what keep that safe with more than one API instance.
     payout_dispatch_interval_seconds: int = 0
 
-    # The documented account-wide limit is 300 send requests/minute, with a
-    # separate per-IP guard of 600. 240 leaves a fifth of the account's
-    # capacity for anything else sharing these credentials - the brief
-    # explicitly asks for that headroom, and we do not control what else
-    # the account is used for.
+    # Upesi documents 10 requests/second per account by default (600 a
+    # minute). 240/min is 4 a second: well under the limit, leaving most
+    # of the account's capacity for anything else sharing it. The adapter
+    # clamps whatever is configured to 1..540 (90% of the documented
+    # limit), so a typo cannot push us past it.
     #
     # This is enforced in-process, which is only equivalent to an
     # account-wide limit because the dispatch sweep holds the
     # 'sms_dispatch' scheduler lease and therefore runs in exactly one
     # replica at a time. Remove that lease and this becomes a per-replica
     # limit silently.
-    oasis_sms_rate_limit_per_minute: int = 240
+    upesi_sms_rate_limit_per_minute: int = 240
 
-    # The provider documents a client timeout of at least 180 seconds.
-    # Below that, a slow-but-successful send looks like a timeout, and a
-    # timeout is the one outcome we cannot safely retry with a new key.
-    oasis_sms_timeout_seconds: int = 180
+    # Per-request timeout for Upesi calls, in seconds. Short on purpose:
+    # the dispatch sweep sends one message at a time, so a long timeout
+    # would let one slow request hold the whole queue. A timeout is safe
+    # because the retry reuses the same `reference`, which Upesi documents
+    # as returning the first result without charging twice. Clamped to
+    # 1..60 in the adapter; also kept well inside the dispatcher's
+    # 300-second row lock.
+    upesi_sms_timeout_seconds: int = 15
 
     # How many messages one sweep may dispatch. Bounded so a large
     # announcement cannot occupy the worker indefinitely while collection
     # alerts wait behind it.
-    oasis_sms_batch_size: int = 50
+    upesi_sms_batch_size: int = 50
 
     # Announcements never take more than this share of a batch, so a
     # 60-merchant blast cannot starve transactional alerts.
-    oasis_sms_announcement_batch_size: int = 20
+    upesi_sms_announcement_batch_size: int = 20
 
     # The two automatic messages, each switchable on its own. Both
     # default OFF: new automation that spends money per message is a
@@ -703,8 +709,8 @@ class Settings(BaseSettings):
     # 2026-10-17 for cost - 3,748 payments in sixteen days is roughly 230
     # messages a day - and there is no flag for them any more because
     # nothing enqueues them.
-    oasis_sms_welcome_enabled: bool = False
-    oasis_sms_withdrawal_enabled: bool = False
+    upesi_sms_welcome_enabled: bool = False
+    upesi_sms_withdrawal_enabled: bool = False
 
     # Super Admin alerts — a different audience from everything above.
     #
@@ -742,12 +748,15 @@ class Settings(BaseSettings):
     # here; .env.example carries a placeholder.
     super_admin_sms_recipients: str = ""
 
-    # What one message part costs, for the Super Admin cost estimates.
+    # ESTIMATE ONLY. What we expect one Upesi credit (= one SMS part) to
+    # cost, used for the Super Admin "estimated cost" figures and nothing
+    # else. It is not the negotiated price and is never confirmed by
+    # Upesi - no endpoint quotes a price before sending.
     # Configurable rather than a constant in the code: a tariff is a
     # commercial fact that changes without a deploy, and a hardcoded
     # figure silently becomes a lie. Nothing financial reads this - it
     # never touches a fee, a ledger entry or what a merchant is charged.
-    oasis_sms_credit_cost_tzs: Decimal = Decimal(25)
+    upesi_sms_estimated_credit_cost_tzs: Decimal = Decimal(25)
 
 
     # Hosted checkout (payment_gateway_url from create-order-minimal) —
@@ -1130,7 +1139,8 @@ class Settings(BaseSettings):
     def _tolerate_human_booleans(cls, value: object, info: ValidationInfo) -> object:
         """A mistyped feature flag must not take the platform down.
 
-        On 2026-10-16 OASIS_SMS_ENABLED was set to the word "enabled".
+        On 2026-10-16 the SMS master switch (then OASIS_SMS_ENABLED, from
+        the previous provider) was set to the word "enabled".
         Pydantic cannot read that as a boolean, so Settings() raised - and
         because app/main.py builds settings at module import, the whole
         API failed to boot. Every merchant lost payments for roughly

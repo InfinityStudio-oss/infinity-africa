@@ -8,13 +8,13 @@ quote when it is really our own arithmetic.
 
 import uuid
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.main import app
 from app.services import sms_provider
-from app.services.sms_provider import SmsResult
 from tests.factories import (
     TEST_JWT_SECRET,
     auth_headers,
@@ -29,9 +29,9 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def _settings(monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", TEST_JWT_SECRET)
-    monkeypatch.setenv("OASIS_SMS_ENABLED", "true")
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
-    monkeypatch.setenv("OASIS_SMS_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("UPESI_SMS_ENABLED", "true")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_API_KEY", "test-key-not-real")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -180,7 +180,26 @@ def test_a_merchant_cannot_change_another_merchants_settings(fake_client):
 # --- cost, and the difference between an estimate and a quote ----------
 
 
-def test_the_dry_run_returns_a_provider_confirmed_quote(fake_client, monkeypatch):
+@pytest.fixture
+def no_provider(monkeypatch):
+    """Any HTTP request to Upesi fails the test. Upesi has no dry run, so a
+    cost check that reached it would be a real, chargeable SMS."""
+    calls: list[str] = []
+
+    def _handler(request):
+        calls.append(str(request.url))
+        raise AssertionError("a cost estimate must never call the provider")
+
+    monkeypatch.setattr(sms_provider, "_transport", httpx.MockTransport(_handler))
+    monkeypatch.setattr(
+        "app.routers.admin_sms.send_sms",
+        lambda **_: (_ for _ in ()).throw(AssertionError("send_sms called")),
+        raising=False,
+    )
+    return calls
+
+
+def test_the_cost_check_is_a_local_estimate_never_a_provider_call(fake_client, no_provider):
     merchant, _user_id = _merchant(fake_client)
     fake_client.seed(
         "merchant_notification_settings",
@@ -188,16 +207,6 @@ def test_the_dry_run_returns_a_provider_confirmed_quote(fake_client, monkeypatch
     )
     admin_id = uuid.uuid4()
     make_super_admin(fake_client, admin_id)
-
-    calls: list[dict] = []
-
-    def _send(*, to, sender, message, idempotency_key, dry_run=False):
-        calls.append({"dry_run": dry_run, "key": idempotency_key})
-        return SmsResult(
-            outcome="dry_run", segments=1, credits_required=1.0, enough_credits=True
-        )
-
-    monkeypatch.setattr("app.routers.admin_sms.send_sms", _send)
 
     body = client.post(
         "/v1/admin/sms/dry-run",
@@ -205,36 +214,29 @@ def test_the_dry_run_returns_a_provider_confirmed_quote(fake_client, monkeypatch
         headers=auth_headers(admin_id),
     ).json()["data"]
 
-    assert calls[0]["dry_run"] is True, "a cost check must never actually send"
-    assert body["confirmed_by_provider"] is True
-    assert body["credits_per_message"] == 1.0
-    assert body["credits_total"] == 1.0
-    assert body["enough_credits"] is True
+    assert no_provider == []
+    assert body["estimate_only"] is True
+    assert body["confirmed_by_provider"] is False
+    assert body["credits_per_message"] == 1
+    assert body["credits_total"] == 1
+    # An estimate cannot know the balance or the sender's approval.
+    assert body["enough_credits"] is None
 
 
-def test_the_dry_run_reports_when_credits_are_short(fake_client, monkeypatch):
-    merchant, _user_id = _merchant(fake_client)
-    fake_client.seed(
-        "merchant_notification_settings",
-        {"merchant_id": merchant["id"], "announcement_sms_enabled": True},
-    )
+def test_the_cost_check_flags_a_message_over_the_provider_part_limit(fake_client, no_provider):
     admin_id = uuid.uuid4()
     make_super_admin(fake_client, admin_id)
-    monkeypatch.setattr(
-        "app.routers.admin_sms.send_sms",
-        lambda **kwargs: SmsResult(
-            outcome="dry_run", segments=2, credits_required=2.0, enough_credits=False
-        ),
-    )
 
     body = client.post(
-        "/v1/admin/sms/dry-run", json={"body": "x"}, headers=auth_headers(admin_id)
+        "/v1/admin/sms/dry-run", json={"body": "x" * 800}, headers=auth_headers(admin_id)
     ).json()["data"]
 
-    assert body["enough_credits"] is False
+    assert body["segments_per_message"] == 6
+    assert body["within_provider_part_limit"] is False
+    assert no_provider == []
 
 
-def test_a_dry_run_needs_nobody_to_send_to_before_it_prices_anything(fake_client):
+def test_a_cost_check_with_nobody_to_send_to_is_still_only_arithmetic(fake_client, no_provider):
     admin_id = uuid.uuid4()
     make_super_admin(fake_client, admin_id)
 
@@ -242,7 +244,9 @@ def test_a_dry_run_needs_nobody_to_send_to_before_it_prices_anything(fake_client
         "/v1/admin/sms/dry-run", json={"body": "x"}, headers=auth_headers(admin_id)
     )
 
-    assert response.status_code in (400, 422)
+    assert response.status_code == 200
+    assert response.json()["data"]["recipient_count"] == 0
+    assert no_provider == []
 
 
 def test_a_non_admin_cannot_spend_provider_calls_on_a_dry_run(fake_client):
@@ -256,9 +260,9 @@ def test_a_non_admin_cannot_spend_provider_calls_on_a_dry_run(fake_client):
 
 
 def test_the_estimate_is_labelled_as_one(fake_client):
-    """The preview figure is our arithmetic over the rendered text. Only
-    the provider's dry run confirms a price, and the two must never be
-    presented as the same thing."""
+    """The preview figure is our arithmetic over the rendered text. Upesi
+    has no quote endpoint, so nothing confirms a price, and the figure
+    must never be presented as anything but an estimate."""
     merchant, _user_id = _merchant(fake_client)
     fake_client.seed(
         "merchant_notification_settings",
@@ -275,33 +279,14 @@ def test_the_estimate_is_labelled_as_one(fake_client):
     assert "estimated_credits" in body
 
 
-def test_a_dry_run_is_sent_with_the_dry_run_flag_not_a_real_send(fake_client, monkeypatch):
-    """Belt and braces on the adapter itself: a dry run must not carry an
-    idempotency key header, because the provider documents dry runs as
-    never consuming one and we do not want to find out otherwise."""
-    captured: dict = {}
+def test_preview_never_calls_the_provider(fake_client, no_provider):
+    admin_id = uuid.uuid4()
+    make_super_admin(fake_client, admin_id)
 
-    class _Response:
-        status_code = 200
-        headers: dict = {}
-
-        @staticmethod
-        def json():
-            return {"segments": 1, "credits_required": 1, "enough_credits": True}
-
-    def _post(url, json, headers, timeout):
-        captured.update({"json": json, "headers": headers})
-        return _Response()
-
-    monkeypatch.setattr(sms_provider.httpx, "post", _post)
-
-    sms_provider.send_sms(
-        to="255712000001",
-        sender="INFINITYPAY",
-        message="Habari",
-        idempotency_key="ipay-c-should-not-be-used",
-        dry_run=True,
+    response = client.post(
+        "/v1/admin/sms/preview", json={"body": "Habari"}, headers=auth_headers(admin_id)
     )
 
-    assert captured["json"]["dry_run"] is True
-    assert "Idempotency-Key" not in captured["headers"]
+    assert response.status_code == 200
+    assert no_provider == []
+

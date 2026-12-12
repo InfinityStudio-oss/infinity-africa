@@ -6,11 +6,12 @@ registration or a withdrawal happens to occur. Checked production at
 withdrawals in six hours, so the silence meant nothing either way.
 
 Three steps, each proving strictly more than the last, and only the final
-one reaching a handset or costing anything:
+one reaching the provider or costing anything:
 
     preview   renders the message, resolves and masks the recipient,
               reports each flag and where it came from. No provider call.
-    dry_run   the provider validates the message without sending it.
+    dry_run   a LOCAL check only. Upesi SMS has no dry-run endpoint, so
+              this never contacts the provider.
     send      one real message.
 
 What matters most is that the first two cannot send, that the recipient
@@ -38,7 +39,7 @@ NUMBER = "255700000001"
 def _settings(monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", TEST_JWT_SECRET)
     monkeypatch.setenv("SUPER_ADMIN_SMS_RECIPIENTS", NUMBER)
-    monkeypatch.setenv("OASIS_SMS_SENDER_ID", "INFINITYPAY")
+    monkeypatch.setenv("UPESI_SMS_SENDER_ID", "INFINITYPAY")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -56,9 +57,9 @@ def sent(monkeypatch):
     """Every provider call, so a test can prove one did NOT happen."""
     calls: list[dict] = []
 
-    def _send(*, to, sender, message, idempotency_key, dry_run=False):
-        calls.append({"to": to, "sender": sender, "message": message, "dry_run": dry_run})
-        return SmsResult(outcome="dry_run" if dry_run else "sent", status_code=200, segments=1)
+    def _send(*, to, sender, message, idempotency_key):
+        calls.append({"to": to, "sender": sender, "message": message, "key": idempotency_key})
+        return SmsResult(outcome="accepted", status_code=201, provider_status="queued")
 
     monkeypatch.setattr(module, "send_sms", _send)
     return calls
@@ -120,7 +121,7 @@ def test_the_recipient_is_masked_in_the_response(fake_client, admin, sent):
 
 
 def test_the_recipient_is_masked_in_the_audit_row(fake_client, admin, sent):
-    _post(admin, "dry_run")
+    _post(admin, "send")
 
     rows = [r for r in fake_client.table("audit_logs")._table.rows if "sms_test" in str(r.get("action"))]
     assert rows
@@ -139,23 +140,27 @@ def test_the_request_cannot_choose_the_recipient(fake_client, admin, sent):
         assert call["to"] != "255799999999"
 
 
-# --- dry run validates without sending ---------------------------------
+# --- dry run is local only ---------------------------------------------
 
 
-def test_dry_run_asks_the_provider_but_does_not_send(fake_client, admin, sent):
+def test_dry_run_never_calls_the_provider(fake_client, admin, sent):
+    """Upesi documents no dry run: any send call is a real SMS."""
     body = _post(admin, "dry_run").json()["data"]
 
-    assert len(sent) == 1
-    assert sent[0]["dry_run"] is True
-    assert "nothing was sent" in body["result"]
+    assert sent == []
+    assert "provider was not contacted" in body["result"]
+    assert "NOT verified" in body["result"]
+    assert body["local_checks"]["sender_id_configured"] is True
+    assert body["local_checks"]["within_provider_part_limit"] is True
 
 
-def test_send_actually_sends(fake_client, admin, sent):
+def test_send_actually_sends_and_does_not_claim_delivery(fake_client, admin, sent):
     body = _post(admin, "send").json()["data"]
 
     assert len(sent) == 1
-    assert sent[0]["dry_run"] is False
-    assert "handed to the provider" in body["result"]
+    assert "accepted by the provider" in body["result"]
+    assert "not confirmed" in body["result"]
+    assert "delivered" not in body["result"].lower()
 
 
 # --- misconfiguration is reported, not raised --------------------------
@@ -185,7 +190,7 @@ def test_a_provider_configuration_failure_is_reported_not_raised(fake_client, ad
     from app.services.sms_provider import SmsNotConfigured
 
     def _boom(**_kw):
-        raise SmsNotConfigured("OASIS_SMS_API_KEY is not configured")
+        raise SmsNotConfigured("UPESI_SMS_API_KEY is not configured")
 
     monkeypatch.setattr(module, "send_sms", _boom)
 
