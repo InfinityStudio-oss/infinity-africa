@@ -25,9 +25,18 @@ export function maskAccountIdentifier(identifier: string): string {
   return `•••• ${digits.slice(-4)}`;
 }
 
+/** Every InfinityPay merchant and operator is in Tanzania, so times are
+ * always shown in East Africa Time. Without an explicit zone, a page
+ * rendered on the server (Vercel runs on UTC) printed times three hours
+ * early: the Super Admin platform-health page said 10:18 at 13:18 EAT. */
+export const DISPLAY_TIME_ZONE = "Africa/Dar_es_Salaam";
+
+const dateTimeFormat = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: DISPLAY_TIME_ZONE,
+});
+
 export function formatDateTime(iso: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(iso));
+  return dateTimeFormat.format(new Date(iso));
 }
