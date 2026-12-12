@@ -120,7 +120,48 @@ def _database(db: ReadOnlyClient, now: datetime) -> dict[str, Any]:
     }
 
 
-def _workers(db: ReadOnlyClient, settings: Settings, now: datetime) -> list[dict[str, Any]]:
+# When a sweep is not scheduled in THIS process but a heartbeat exists, it
+# runs on another service: since 2026-12-12 production runs every sweep on
+# a separate api-worker and sets the intervals to 0 on the public API, which
+# is the process answering this request. Its own settings then say nothing
+# about whether the sweep runs, so the heartbeat decides, against this
+# threshold. A heartbeat older than SWEEP_RETIRED_AFTER is a sweep that has
+# been switched off everywhere, not one that is stuck.
+REMOTE_SWEEP_STALE_SECONDS = 300
+SWEEP_RETIRED_AFTER = timedelta(hours=24)
+
+
+def _read_leases(db: ReadOnlyClient) -> dict[str, dict] | None:
+    try:
+        rows = db.table("scheduler_leases").select("name, acquired_at").execute().data or []
+    except Exception:  # noqa: BLE001
+        return None
+    return {r.get("name"): r for r in rows}
+
+
+def _sweep_status(name: str, interval: int, leases: dict[str, dict] | None, now: datetime) -> dict[str, Any]:
+    if leases is None:
+        return {"status": "unknown", "evidence": "The worker heartbeat table could not be read."}
+    last = _parse((leases.get(name) or {}).get("acquired_at"))
+    local = interval > 0
+    if last is None or (not local and now - last > SWEEP_RETIRED_AFTER):
+        if local:
+            return {"status": "unknown", "evidence": "No heartbeat has been recorded for this sweep."}
+        return {"status": "not_configured", "evidence": "No service has run this sweep in the last 24 hours."}
+    age = (now - last).total_seconds()
+    threshold = max(interval * 5, 300) if local else REMOTE_SWEEP_STALE_SECONDS
+    where = "" if local else " It runs on a separate worker service."
+    return {
+        "status": "operational" if age <= threshold else "stale",
+        "last_heartbeat_at": _iso(last),
+        "heartbeat_age_seconds": int(age),
+        "evidence": f"Last sweep start recorded {int(age)}s ago; stale after {int(threshold)}s.{where}",
+    }
+
+
+def _workers(
+    db: ReadOnlyClient, settings: Settings, now: datetime, leases: dict[str, dict] | None = None
+) -> list[dict[str, Any]]:
     sweeps = [
         ("webhook_delivery", "Webhook delivery", settings.webhook_delivery_interval_seconds),
         (
@@ -129,33 +170,12 @@ def _workers(db: ReadOnlyClient, settings: Settings, now: datetime) -> list[dict
             settings.upesi_sms_dispatch_interval_seconds if settings.upesi_sms_enabled else 0,
         ),
     ]
-    try:
-        rows = db.table("scheduler_leases").select("name, acquired_at").execute().data or []
-    except Exception:  # noqa: BLE001
-        rows = None
-    by_name = {r.get("name"): r for r in rows or []}
-    out: list[dict[str, Any]] = []
-    for name, label, interval in sweeps:
-        entry: dict[str, Any] = {"name": label, "checked_at": _iso(now)}
-        if interval <= 0:
-            entry.update(status="not_configured", evidence="This sweep is not scheduled on this deployment.")
-        elif rows is None:
-            entry.update(status="unknown", evidence="The worker heartbeat table could not be read.")
-        else:
-            last = _parse((by_name.get(name) or {}).get("acquired_at"))
-            if last is None:
-                entry.update(status="unknown", evidence="No heartbeat has been recorded for this sweep.")
-            else:
-                age = (now - last).total_seconds()
-                threshold = max(interval * 5, 300)
-                entry.update(
-                    status="operational" if age <= threshold else "stale",
-                    last_heartbeat_at=_iso(last),
-                    heartbeat_age_seconds=int(age),
-                    evidence=f"Last sweep start recorded {int(age)}s ago; stale after {int(threshold)}s.",
-                )
-        out.append(entry)
-    return out
+    if leases is None:
+        leases = _read_leases(db)
+    return [
+        {"name": label, "checked_at": _iso(now), **_sweep_status(name, interval, leases, now)}
+        for name, label, interval in sweeps
+    ]
 
 
 def _webhooks(db: ReadOnlyClient, now: datetime, window_start: datetime) -> dict[str, Any]:
@@ -198,8 +218,19 @@ def _webhooks(db: ReadOnlyClient, now: datetime, window_start: datetime) -> dict
     }
 
 
-def _reconciliation(db: ReadOnlyClient, settings: Settings, now: datetime) -> dict[str, Any]:
-    configured = (
+def _reconciliation(
+    db: ReadOnlyClient, settings: Settings, now: datetime, leases: dict[str, dict] | None = None
+) -> dict[str, Any]:
+    # Scheduled here, or running on another service (see _sweep_status).
+    if leases is None:
+        leases = _read_leases(db)
+    configured = any(
+        _sweep_status(name, interval, leases, now)["status"] in ("operational", "stale")
+        for name, interval in (
+            ("checkout_reconciliation", settings.selcom_checkout_reconcile_interval_seconds),
+            ("disbursement_reconciliation", settings.selcom_disbursement_reconcile_interval_seconds),
+        )
+    ) or (
         settings.selcom_checkout_reconcile_interval_seconds > 0
         or settings.selcom_disbursement_reconcile_interval_seconds > 0
     )
@@ -337,6 +368,7 @@ def build_platform_health(
     or merchant-level detail appears anywhere in it."""
     now = now or datetime.now(timezone.utc)
     window_start = now - timedelta(minutes=WINDOW_MINUTES)
+    leases = _read_leases(db)
     return {
         "generated_at": _iso(now),
         "window_minutes": WINDOW_MINUTES,
@@ -346,9 +378,9 @@ def build_platform_health(
             "checked_at": _iso(now),
         },
         "database": _database(db, now),
-        "workers": _workers(db, settings, now),
+        "workers": _workers(db, settings, now, leases),
         "webhook_delivery": _webhooks(db, now, window_start),
-        "reconciliation": _reconciliation(db, settings, now),
+        "reconciliation": _reconciliation(db, settings, now, leases),
         "providers": _providers(db, now, window_start),
         "route_controls": {
             "available": False,
